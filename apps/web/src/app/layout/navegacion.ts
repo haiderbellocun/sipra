@@ -1,4 +1,4 @@
-import { tieneRol } from '@core/auth/roles';
+import { ROLES_EVALUACION_S3, tieneRol } from '@core/auth/roles';
 import { Rol } from '@core/models/modelos';
 
 /**
@@ -75,6 +75,7 @@ export const NAVEGACION: readonly NavGroup[] = [
     id: 'gestion', etiqueta: 'Gestión', items: [
       { ruta: '/gestion/periodos', etiqueta: 'Gestión de periodos', icono: 'sipra-calendario', roles: ['administrador', 'director'] },
       { ruta: '/gestion/usuarios', etiqueta: 'Gestión de usuarios', icono: 'sipra-configuracion', roles: ['administrador', 'director'] },
+      { ruta: '/gestion/inventario-s3', etiqueta: 'Evaluación documental S3', icono: 'sipra-documentos', roles: ROLES_EVALUACION_S3 },
       { ruta: '/auditoria', etiqueta: 'Auditoría', icono: 'sipra-auditoria', roles: ['administrador'] },
     ],
   },

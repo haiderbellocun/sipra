@@ -9,6 +9,7 @@ import {
 } from './reportes-analitica.util';
 import {
   FILTROS_FUENTE_VACIOS, FiltrosFuente, FuenteReporte, ReporteFuentes, cantidadFiltrosFuente, mensajeErrorFuente, parametrosFuente,
+  pestanaTrasCambioDeFuente,
 } from './reportes-fuentes.util';
 
 export type PestanaReportes = 'general' | 'estudiantes' | 'organizaciones' | 'documentos' | 'periodos' | 'exportaciones';
@@ -93,6 +94,8 @@ export class ReportesEstado {
   cambiarFuente(f: FuenteReporte): void {
     if (f === this.fuente()) return;
     this.fuente.set(f);
+    // Estudiantes, Documentos y Exportaciones no existen en Histórico ni en Todos: se pasa a General, sin pantalla intermedia.
+    this.pestana.set(pestanaTrasCambioDeFuente(this.pestana(), f));
     if (f === 'current') { this.turnoFuente += 1; this.cargandoFuente.set(false); this.errorFuente.set(null); return; }
     // Las respuestas de otra fuente no se muestran mientras llega la nueva (serían cifras de otro universo).
     if (this.datosFuente()?.fuente !== f) this.datosFuente.set(null);

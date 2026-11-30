@@ -83,10 +83,10 @@ describe('Migración 28 · serving analítico del histórico (sin ejecutar)', ()
     return emitido.join('\n');
   }
 
-  it('está en su lugar (solo la sigue la 29, estado auto_devuelto de 1.6A) y solo crea tablas derivadas en historico', async () => {
+  it('está en su lugar (la siguen la 29, auto_devuelto de 1.6A, la 30 a la 33, contingencia S3 aislada) y solo crea tablas derivadas en historico', async () => {
     const i = MIGRACIONES.indexOf(HistoricoServingAnalitico1756000028000);
     expect(i).toBeGreaterThan(0);
-    expect(MIGRACIONES.slice(i + 1).map((m) => m.name)).toEqual(['DocumentoAutoDevuelto1756000029000']);
+    expect(MIGRACIONES.slice(i + 1).map((m) => m.name)).toEqual(['DocumentoAutoDevuelto1756000029000', 'ContingenciaS3Inventario1756000030000', 'EvaluacionDocumentalS31756000031000', 'EvaluacionS3LecturaOle1756000032000', 'EvaluacionS3Validacion1756000033000']);
     const s = await sql28('up');
     expect(s).toMatch(/CREATE TABLE IF NOT EXISTS historico\.serving_publicacion/);
     expect(s).toMatch(/CREATE TABLE IF NOT EXISTS historico\.serving_practicas/);

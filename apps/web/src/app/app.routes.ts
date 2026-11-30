@@ -116,6 +116,14 @@ export const rutas: Routes = [
           import('./features/gestion/periodos.component').then((m) => m.PeriodosComponent),
       },
       {
+        path: 'gestion/inventario-s3',
+        title: 'Evaluación documental S3 · SIPRA PRÁCTICAS',
+        // Mismo rol que ROLES_EVALUACION_S3 del menú (literal: la matriz menú↔guard de las pruebas lo lee del código).
+        canActivate: [rolGuard('administrador')],
+        loadComponent: () =>
+          import('./features/gestion/inventario-s3.component').then((m) => m.EvaluacionDocumentalS3Component),
+      },
+      {
         path: 'vistas',
         title: 'Vistas SINU · SIPRA PRÁCTICAS',
         canActivate: [rolGuard('coordinador', 'analista', 'administrador', 'auxiliar', 'tutor')],

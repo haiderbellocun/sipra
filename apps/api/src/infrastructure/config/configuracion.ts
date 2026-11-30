@@ -4,6 +4,7 @@ import {
   validateSync,
 } from 'class-validator';
 
+import { prefijoContingenciaValido } from '../../domain/contingencia-s3/clave-contingencia';
 import { TARIFAS_IA, tarifaDe } from '../../domain/entities/tarifas-ia';
 
 export enum Ambiente {
@@ -22,6 +23,9 @@ export enum ModoAutenticacion {
  * Validación de variables de entorno al arranque. Un ambiente mal configurado
  * debe fallar aquí, no en la primera petición de un usuario.
  */
+/** Buckets admitidos por la contingencia documental S3 en esta fase. */
+export const BUCKETS_CONTINGENCIA_S3 = ['new-docs-practicas'] as const;
+
 export class VariablesEntorno {
   @IsIn(['development', 'test', 'production'])
   NODE_ENV = 'development';
@@ -125,6 +129,24 @@ export class VariablesEntorno {
   @IsOptional() @IsString() GCS_BUCKET?: string;
   @IsInt() @Min(1) @Max(60) GCS_ENLACE_FIRMADO_MINUTOS = 10;
   @IsInt() @Min(1) @Max(50) DOC_TAMANO_MAXIMO_MB = 10;
+
+  // ── Contingencia documental del SGP en Amazon S3: SOLO LECTURA, apagada de fábrica ──
+  // Credenciales por la cadena estándar del AWS SDK (AWS_PROFILE en local; rol IAM al desplegar): la app no declara llaves.
+  // En esta fase el único bucket admitido es `new-docs-practicas` (old-docs-practicas aún no se integra).
+  @IsBoolean() AWS_S3_CONTINGENCIA_ENABLED = false;
+  @IsOptional() @IsString() AWS_S3_REGION?: string;
+  @IsOptional() @IsIn([...BUCKETS_CONTINGENCIA_S3]) AWS_S3_NEW_BUCKET?: string;
+  @IsString() AWS_S3_NEW_PREFIX = 'docs/';
+  @IsInt() @Min(1) @Max(500) S3_CONTINGENCIA_MAX_OBJECT_MB = 50;
+  @IsInt() @Min(1) @Max(1000) S3_CONTINGENCIA_MAX_KEYS = 1000;
+  // Evaluación documental S3 (§7.38): el trabajador EN PROCESO solo en dev (la cola en proceso está prohibida en pre/prod).
+  @IsBoolean() CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO = false;
+  /** Clave de cifrado de PII de la contingencia (32 bytes en base64). Secret Manager en GCP; `.env` solo en local. */
+  @IsOptional() @IsString() CONTINGENCIA_S3_CLAVE_PII?: string;
+  @IsInt() @Min(1) @Max(8) CONTINGENCIA_S3_CONCURRENCIA = 4;
+  @IsInt() @Min(1) @Max(4) CONTINGENCIA_S3_OCR_CONCURRENCIA = 2;
+  @IsInt() @Min(1) @Max(10) CONTINGENCIA_S3_OCR_MAX_PAGINAS = 2;
+  @IsInt() @Min(256) @Max(16_384) CONTINGENCIA_S3_MEMORIA_MAX_MB = 1536;
 
   // ── Cola de trabajo ──────────────────────────────────────────────────
   // `en_linea` procesa el trabajo antes de responder. Solo tiene sentido donde
@@ -239,7 +261,7 @@ const BOOLEANOS = new Set([
   'IA_RESCATE_HABILITADO', 'IA_RESCATE_EPS', 'IA_RESCATE_RUT', 'IA_RESCATE_CAMARA', 'IA_RESCATE_ACTA',
   'AUTO_DECISION_DOCUMENTAL_HABILITADA', 'AUTO_APROBACION_EPS', 'AUTO_APROBACION_RUT', 'AUTO_APROBACION_CAMARA', 'AUTO_APROBACION_ARL',
   'AUTO_DEVOLUCION_DOCUMENTO_INCORRECTO', 'AUTO_DEVOLUCION_INCUMPLIMIENTO',
-  'DB_SSL', 'METRICAS_HABILITADAS', 'SPE_ANEXO_CONFIRMADO', 'AUTH_ABIERTO_CONFIRMADO',
+  'DB_SSL', 'METRICAS_HABILITADAS', 'AWS_S3_CONTINGENCIA_ENABLED', 'CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO', 'SPE_ANEXO_CONFIRMADO', 'AUTH_ABIERTO_CONFIRMADO',
   'CONSENTIMIENTO_BLOQUEA_CARGUE', 'REPORTES_SEMESTRE_SINTETICO', 'REPORTES_PROGRAMAS_SINTETICOS', 'REPORTES_UBICACION_SINTETICA',
 ]);
 /** Interruptores específicos del motor de decisión automática (§7.36): exigen el general y solo `dev`. */
@@ -254,7 +276,8 @@ const ENTEROS = new Set([
   'ADRES_FRESCURA_DIAS', 'EPS_RETENCION_DIAS',
   'PORT', 'DB_PORT', 'REDIS_PORT', 'REDIS_TTL_SEGUNDOS',
   'GCS_ENLACE_FIRMADO_MINUTOS', 'DOC_TAMANO_MAXIMO_MB', 'IA_TOPE_DIARIO_USD',
-  'OPENAI_TIEMPO_MAXIMO_MS', 'OPENAI_MAX_TOKENS_SALIDA',
+  'OPENAI_TIEMPO_MAXIMO_MS', 'OPENAI_MAX_TOKENS_SALIDA', 'S3_CONTINGENCIA_MAX_OBJECT_MB', 'S3_CONTINGENCIA_MAX_KEYS', 'CONTINGENCIA_S3_CONCURRENCIA', 'CONTINGENCIA_S3_OCR_CONCURRENCIA',
+  'CONTINGENCIA_S3_OCR_MAX_PAGINAS', 'CONTINGENCIA_S3_MEMORIA_MAX_MB',
 ]);
 
 export function validarEntorno(bruto: Record<string, unknown>): VariablesEntorno {
@@ -527,6 +550,25 @@ function aplicarReglasDeAmbiente(config: VariablesEntorno): void {
     !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(config.OPENAI_URL_BASE)
   ) {
     errores.push('OPENAI_URL_BASE debe ser una URL https (http solo hacia localhost)');
+  }
+
+  if (config.AWS_S3_CONTINGENCIA_ENABLED) {
+    if (!/^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(config.AWS_S3_REGION ?? '')) {
+      errores.push('AWS_S3_CONTINGENCIA_ENABLED=true exige AWS_S3_REGION válida (p. ej. us-east-1)');
+    }
+    if (!config.AWS_S3_NEW_BUCKET) errores.push('AWS_S3_CONTINGENCIA_ENABLED=true exige AWS_S3_NEW_BUCKET');
+    if (!prefijoContingenciaValido(config.AWS_S3_NEW_PREFIX)) {
+      errores.push('AWS_S3_NEW_PREFIX debe ser un prefijo simple terminado en «/» (p. ej. docs/), sin «..» ni «/» inicial');
+    }
+  }
+  if (config.CONTINGENCIA_S3_CLAVE_PII?.trim() && Buffer.from(config.CONTINGENCIA_S3_CLAVE_PII.trim(), 'base64').length !== 32) {
+    errores.push('CONTINGENCIA_S3_CLAVE_PII debe ser una clave de 32 bytes en base64');
+  }
+  if (config.CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO) {
+    if (!config.AWS_S3_CONTINGENCIA_ENABLED) errores.push('CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO=true exige AWS_S3_CONTINGENCIA_ENABLED=true');
+    if (config.SIPRA_AMBIENTE !== Ambiente.DEV) {
+      errores.push(`CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO=true está prohibido en el ambiente "${config.SIPRA_AMBIENTE}": el trabajo en proceso solo existe en dev`);
+    }
   }
 
   if (errores.length > 0) {

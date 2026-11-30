@@ -13,7 +13,7 @@ import { ReportesGeneralComponent } from './reportes-general.component';
 import { ReportesOrganizacionesComponent } from './reportes-organizaciones.component';
 import { ReportesPeriodosComponent } from './reportes-periodos.component';
 import { ReportesFuenteComponent } from './reportes-fuente.component';
-import { COMPATIBILIDAD_VISTA, FiltrosFuente, etiquetaEstado, rotuloFuente } from './reportes-fuentes.util';
+import { COMPATIBILIDAD_VISTA, FiltrosFuente, etiquetaEstado, pestanaVisibleEn, rotuloFuente } from './reportes-fuentes.util';
 import { ReportesUnificadoComponent } from './reportes-unificado.component';
 import { SIN_EMPRESA, hayDatos, migas, nivel, semestre } from './reportes-analitica.util';
 import { num } from './reportes-graficos.util';
@@ -328,7 +328,10 @@ export class ReportesComponent implements OnInit {
 
   protected readonly panel = signal(false);
   protected readonly analitica = computed(() => tieneRol(ROLES_ANALITICA, this.sesion.rol()));
-  protected readonly pestanas = computed(() => (this.analitica() ? PESTANAS : PESTANAS.filter((p) => p.id === 'exportaciones')));
+  /** Actual: las seis. Histórico y Todos: solo General, Organizaciones y Períodos (las que existen en esa fuente). */
+  protected readonly pestanas = computed(() => (this.analitica()
+    ? PESTANAS.filter((p) => pestanaVisibleEn(p.id, this.estado.fuente()))
+    : PESTANAS.filter((p) => p.id === 'exportaciones')));
   protected readonly conDatos = computed(() => hayDatos(this.estado.datos()));
   protected readonly otrosActivos = computed(() => { const f = this.estado.filtros(); return [f.escuela, f.programa, f.ciclo, f.semestre, f.modalidad, f.estado, f.empresa, f.tipoReceptor, f.sector, f.ciudad].filter(Boolean).length; });
   protected readonly nivel = nivel;

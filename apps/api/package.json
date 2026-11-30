@@ -44,6 +44,9 @@
     "historico:fixture": "ts-node --transpile-only herramientas/historico-fixture.ts",
     "historico:proponer-correspondencias": "ts-node --transpile-only herramientas/historico-proponer-correspondencias.ts",
     "historico:serving": "ts-node --transpile-only herramientas/historico-serving.ts",
+    "s3:contingencia:smoke": "ts-node --transpile-only herramientas/smoke-contingencia-s3.ts",
+    "s3:evaluacion": "node --max-old-space-size=2048 -r ts-node/register/transpile-only herramientas/evaluacion-s3.ts",
+    "test:pg:evaluacion-s3": "ts-node --transpile-only herramientas/verificar-evaluacion-s3-pg.ts",
     "historico:barrido-pii": "node --max-old-space-size=512 -r ts-node/register/transpile-only herramientas/historico-barrido-pii.ts",
     "test:pg:serving": "node --max-old-space-size=1024 -r ts-node/register/transpile-only herramientas/verificar-serving-pg.ts",
     "analitica:validar": "ts-node --transpile-only herramientas/analitica-unificada.ts",
@@ -60,6 +63,7 @@
     "ia:evaluar": "ts-node -r tsconfig-paths/register herramientas/evaluar-lectura.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
     "@fastify/helmet": "^13.0.1",
     "@fastify/multipart": "^9.0.3",
     "@fastify/static": "^10.1.2",
@@ -81,6 +85,7 @@
     "class-validator": "^0.14.2",
     "dotenv": "^17.2.3",
     "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
     "nestjs-pino": "^4.4.0",
     "pdfjs-dist": "^6.4.299",
     "pdfkit": "^0.15.2",

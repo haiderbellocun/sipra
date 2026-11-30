@@ -18,6 +18,7 @@ import {
 import { Expediente, FiltrosExpedientes, ListadoExpedientes, SupervisionDocumental, VersionDocumento } from '../models/validacion-documental.model';
 import { DetalleAnalitica, ReporteAnalitica } from '../models/reportes-analitica.model';
 import { ReporteFuentes } from '../models/reportes-fuentes.model';
+import { CarpetaS3, DetalleCarpetaS3, EjecucionEvaluacionS3, EstadoEvaluacionS3Respuesta, IdentidadReveladaS3, IdentidadS3, ObjetoS3, PaginadoS3, ReglaS3, VinculoS3 } from '../models/inventario-s3.model';
 
 const aParams = (valores: Record<string, string | number | boolean | null | undefined>): HttpParams => {
   let params = new HttpParams();
@@ -599,5 +600,44 @@ export class ApiService {
 
   resumenCostosIa(filtro: { periodo?: string; desde?: string; hasta?: string } = {}): Observable<ResumenGastoIa> {
     return this.http.get<ResumenGastoIa>(`${this.base}/costos-ia/resumen`, { params: aParams(filtro) });
+  }
+
+  // ── Evaluación documental S3 (solo administración; el frontend nunca consulta S3) ──
+  estadoInventarioS3(): Observable<EstadoEvaluacionS3Respuesta> {
+    return this.http.get<EstadoEvaluacionS3Respuesta>(`${this.base}/contingencia-s3/evaluacion`);
+  }
+
+  iniciarInventarioS3(pedido: { alcance: 'prueba' | 'completo'; limiteCarpetas?: number; confirmacion?: string }): Observable<EjecucionEvaluacionS3> {
+    return this.http.post<EjecucionEvaluacionS3>(`${this.base}/contingencia-s3/evaluacion/ejecuciones`, pedido);
+  }
+
+  accionInventarioS3(id: string, accion: 'pausar' | 'reanudar' | 'cancelar' | 'reintentar-errores'): Observable<unknown> {
+    return this.http.post<unknown>(`${this.base}/contingencia-s3/evaluacion/ejecuciones/${encodeURIComponent(id)}/${accion}`, {});
+  }
+
+  carpetasInventarioS3(filtro: { vinculo?: VinculoS3 | ''; identidad?: IdentidadS3 | ''; identificador?: string; conErrores?: boolean; pagina?: number; tamano?: number }): Observable<PaginadoS3<CarpetaS3>> {
+    return this.http.get<PaginadoS3<CarpetaS3>>(`${this.base}/contingencia-s3/evaluacion/carpetas`, { params: aParams(filtro) });
+  }
+
+  /** La cédula va en el cuerpo (POST), nunca en la URL. */
+  buscarCarpetasPorDocumentoS3(documento: string, pagina = 1): Observable<PaginadoS3<CarpetaS3>> {
+    return this.http.post<PaginadoS3<CarpetaS3>>(`${this.base}/contingencia-s3/evaluacion/carpetas/buscar-por-documento`, { documento, pagina });
+  }
+
+  carpetaInventarioS3(id: string): Observable<DetalleCarpetaS3> {
+    return this.http.get<DetalleCarpetaS3>(`${this.base}/contingencia-s3/evaluacion/carpetas/${encodeURIComponent(id)}`);
+  }
+
+  /** Consulta auditada de la cédula y el nombre en claro. */
+  identidadCarpetaS3(id: string): Observable<IdentidadReveladaS3> {
+    return this.http.post<IdentidadReveladaS3>(`${this.base}/contingencia-s3/evaluacion/carpetas/${encodeURIComponent(id)}/identidad`, {});
+  }
+
+  reglasDocumentoS3(objetoId: string): Observable<ReglaS3[]> {
+    return this.http.get<ReglaS3[]>(`${this.base}/contingencia-s3/evaluacion/objetos/${encodeURIComponent(objetoId)}/reglas`);
+  }
+
+  objetosCarpetaInventarioS3(id: string, pagina = 1): Observable<PaginadoS3<ObjetoS3>> {
+    return this.http.get<PaginadoS3<ObjetoS3>>(`${this.base}/contingencia-s3/evaluacion/carpetas/${encodeURIComponent(id)}/objetos`, { params: aParams({ pagina, tamano: 50 }) });
   }
 }

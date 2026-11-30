@@ -31,6 +31,10 @@ import { HistoricoPreparacionCarga1756000026000 } from './1756000026000-Historic
 import { HistoricoCorrespondenciaPracticas1756000027000 } from './1756000027000-HistoricoCorrespondenciaPracticas';
 import { HistoricoServingAnalitico1756000028000 } from './1756000028000-HistoricoServingAnalitico';
 import { DocumentoAutoDevuelto1756000029000 } from './1756000029000-DocumentoAutoDevuelto';
+import { ContingenciaS3Inventario1756000030000 } from './1756000030000-ContingenciaS3Inventario';
+import { EvaluacionDocumentalS31756000031000 } from './1756000031000-EvaluacionDocumentalS3';
+import { EvaluacionS3LecturaOle1756000032000 } from './1756000032000-EvaluacionS3LecturaOle';
+import { EvaluacionS3Validacion1756000033000 } from './1756000033000-EvaluacionS3Validacion';
 
 /**
  * Migraciones declaradas una a una, en orden, igual que las entidades.
@@ -71,4 +75,8 @@ export const MIGRACIONES: (new () => MigrationInterface)[] = [
   HistoricoCorrespondenciaPracticas1756000027000,
   HistoricoServingAnalitico1756000028000,
   DocumentoAutoDevuelto1756000029000,
+  ContingenciaS3Inventario1756000030000,
+  EvaluacionDocumentalS31756000031000,
+  EvaluacionS3LecturaOle1756000032000,
+  EvaluacionS3Validacion1756000033000,
 ];

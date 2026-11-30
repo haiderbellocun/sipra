@@ -1,3 +1,13 @@
+import { LECTOR_CONTINGENCIA_S3, LectorContingenciaS3Port } from '../../domain/ports/out/lector-contingencia-s3.port';
+import { EVALUACION_S3_REPOSITORIO, EvaluacionS3RepositorioPort } from '../../domain/ports/out/evaluacion-s3.port';
+import { EvaluacionS3UseCase } from '../../application/use-cases/contingencia-s3/evaluacion-s3.use-case';
+import { EvaluacionS3PostgresAdapter } from '../adapters/persistence/postgres/evaluacion-s3.adapter';
+import { TrabajadorEvaluacionS3 } from '../contingencia-s3/trabajador-evaluacion-s3';
+import { configuracionEvaluacionS3 } from '../contingencia-s3/configuracion-evaluacion-s3';
+import { CifradorPiiS3 } from '../contingencia-s3/cifrador-pii-s3';
+import { EvaluadorContenidoS3 } from '../contingencia-s3/evaluador-contenido-s3';
+import { ContingenciaS3Controller, TRABAJADOR_EVALUACION_S3 } from '../controllers/contingencia-s3.controller';
+import { LectorContingenciaS3Adapter, configuracionContingenciaS3 } from '../adapters/contingencia-s3/lector-contingencia-s3.adapter';
 import { Module, OnModuleInit } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -257,7 +267,7 @@ import { TareasProgramadasService } from './tareas-programadas.service';
   controllers: [
     AuthController, PracticasController, DocumentosController,
     EmpresasController, CumplimientoController, BolsaController, SaludController,
-    TrabajosController, ReportesController, AdministracionController, CartasController, VerificacionCartasController, CartasPublicasController,
+    TrabajosController, ReportesController, AdministracionController, ContingenciaS3Controller, CartasController, VerificacionCartasController, CartasPublicasController,
     BitacoraController, SolicitudesArlController, UsuariosController, VistasController, ReportesSgpController,
     PeriodosController, CatalogoController, PqrsController, CostosIaController, ConsentimientosController, ValidacionesEpsController, MesaEpsController, ActasIniciacionController, MesaRutController, MesaCamaraController, ValidacionDocumentalController,
     ReportesAnaliticaController,
@@ -319,6 +329,35 @@ import { TareasProgramadasService } from './tareas-programadas.service';
 
     AlmacenamientoLocalAdapter,
     AlmacenamientoGcsAdapter,
+    // Contingencia documental del SGP en S3: SOLO LECTURA; apagada de fábrica (el SDK se carga solo al primer uso habilitado).
+    {
+      provide: LECTOR_CONTINGENCIA_S3,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => new LectorContingenciaS3Adapter(configuracionContingenciaS3((k) => config.get(k))),
+    },
+    // Inventario persistente S3 (§7.38): esquema aislado contingencia_s3; trabajador en proceso solo en dev (opt-in).
+    { provide: EVALUACION_S3_REPOSITORIO, inject: [DataSource], useFactory: (ds: DataSource) => new EvaluacionS3PostgresAdapter(ds) },
+    {
+      // Evaluador de contenido solo si este proceso ejecuta el trabajo (dev, opt-in); cifrador si hay clave de PII.
+      provide: EvaluacionS3UseCase,
+      inject: [LECTOR_CONTINGENCIA_S3, EVALUACION_S3_REPOSITORIO, ConfigService, LectorDocumentoLocalAdapter],
+      useFactory: (lector: LectorContingenciaS3Port, repo: EvaluacionS3RepositorioPort, config: ConfigService, local: LectorDocumentoLocalAdapter) => {
+        const c = configuracionEvaluacionS3((k) => config.get(k));
+        const clave = config.get<string>('CONTINGENCIA_S3_CLAVE_PII');
+        const evaluador = c.habilitada && c.trabajadorEnProceso ? new EvaluadorContenidoS3(local, {
+          maxPaginasTexto: 10, maxPaginasOcr: Number(config.get('CONTINGENCIA_S3_OCR_MAX_PAGINAS') ?? 2), ocrConcurrentes: Number(config.get('CONTINGENCIA_S3_OCR_CONCURRENCIA') ?? 2),
+        }) : null;
+        return new EvaluacionS3UseCase(lector, repo, evaluador, clave?.trim() ? CifradorPiiS3.desdeBase64(clave) : null, c);
+      },
+    },
+    {
+      provide: TRABAJADOR_EVALUACION_S3,
+      inject: [EVALUACION_S3_REPOSITORIO, EvaluacionS3UseCase, ConfigService],
+      useFactory: (repo: EvaluacionS3RepositorioPort, uc: EvaluacionS3UseCase, config: ConfigService) => {
+        const c = configuracionEvaluacionS3((k) => config.get(k));
+        return new TrabajadorEvaluacionS3(repo, uc, { habilitado: c.habilitada && c.trabajadorEnProceso, segundosArriendo: c.segundosArriendo, bucket: c.bucket, autoReanudar: true });
+      },
+    },
     {
       provide: ALMACENAMIENTO,
       inject: [ConfigService, AlmacenamientoLocalAdapter, AlmacenamientoGcsAdapter],

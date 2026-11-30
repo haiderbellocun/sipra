@@ -12,7 +12,8 @@ import { AvisosService } from '@core/ui/avisos.service';
 import { ReporteFuentes } from '@core/models/reportes-fuentes.model';
 import {
   CLAVE_ORG_SIN_CORRESPONDENCIA, COMPATIBILIDAD_VISTA, FILTROS_FUENTE_VACIOS, FUENTES_REPORTE, ORG_SIN_CORRESPONDENCIA, avisosFuente, barrasDimension,
-  cantidadFiltrosFuente, fecha, lecturaSolape, mensajeErrorFuente, parametrosFuente, periodosOrdenados, rangos, rotuloFuente,
+  cantidadFiltrosFuente, fecha, lecturaSolape, mensajeErrorFuente, parametrosFuente, periodosOrdenados, pestanaTrasCambioDeFuente,
+  pestanaVisibleEn, rangos, rotuloFuente,
 } from '../src/app/features/reportes/reportes-fuentes.util';
 import { destinoTecla } from '../src/app/features/reportes/reportes-fuente.component';
 import { metricasFuente } from '../src/app/features/reportes/reportes-unificado.component';
@@ -361,6 +362,47 @@ describe('Reportes por fuente · paridad visual con Actual (§32)', () => {
     assert.deepEqual(estado.filtrosFuente(), { ...FILTROS_FUENTE_VACIOS, nivel: 'tecnologo', periodos: ['24V03'] });
     assert.equal(estado.pestana(), 'periodos');
     assert.deepEqual(fuentes(api).at(-1)!.p, { source: 'all', periodos: '24V03', nivel: 'tecnologo' });
+  });
+
+  const visibles = (f: 'current' | 'historical' | 'all'): string[] => PESTANAS.filter((p) => pestanaVisibleEn(p.id, f)).map((p) => p.id);
+
+  it('UX 1. Actual muestra las seis pestañas', () => {
+    assert.deepEqual(visibles('current'), ['general', 'estudiantes', 'organizaciones', 'documentos', 'periodos', 'exportaciones']);
+  });
+
+  it('UX 2/3. Histórico y Todos muestran solo General, Organizaciones y Períodos', () => {
+    assert.deepEqual(visibles('historical'), ['general', 'organizaciones', 'periodos']);
+    assert.deepEqual(visibles('all'), ['general', 'organizaciones', 'periodos']);
+    assert.equal(pestanaTrasCambioDeFuente('organizaciones', 'historical'), 'organizaciones');
+  });
+
+  it('UX 4/5/6. desde Estudiantes, Documentos o Exportaciones, cambiar a Histórico o Todos lleva a General', () => {
+    for (const [pestana, f] of [['estudiantes', 'historical'], ['documentos', 'all'], ['exportaciones', 'historical'], ['estudiantes', 'all']] as const) {
+      const { estado } = crear();
+      estado.pestana.set(pestana);
+      estado.cambiarFuente(f);
+      assert.equal(estado.pestana(), 'general', `${pestana} → ${f}`);
+    }
+  });
+
+  it('UX 7. de Histórico a Actual reaparecen las seis pestañas y la pestaña elegida se conserva', () => {
+    const { estado } = crear();
+    estado.cambiarFuente('historical');
+    estado.pestana.set('organizaciones');
+    estado.cambiarFuente('current');
+    assert.equal(estado.pestana(), 'organizaciones');
+    assert.equal(visibles(estado.fuente()).length, 6);
+  });
+
+  it('UX 8. cambiar de fuente no destruye los datos ya cargados de Actual', async () => {
+    const { estado } = crear();
+    const cargados = { resumen: { practicas: 47 } } as unknown as NonNullable<ReturnType<typeof estado.datos>>;
+    estado.datos.set(cargados);
+    estado.pestana.set('documentos');
+    estado.cambiarFuente('all');
+    await esperar();
+    estado.cambiarFuente('current');
+    assert.equal(estado.datos(), cargados);
   });
 
   it('componentes nuevos: OnPush y paleta V3 (sin morado ni índigo)', () => {

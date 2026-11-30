@@ -12,3 +12,6 @@ export const ROLES_OPERACION_PRACTICAS: readonly Rol[] = ['coordinador', 'analis
 export function tieneRol(roles: readonly string[], rol: Rol | null | undefined): boolean {
   return rol != null && roles.includes(rol);
 }
+
+/** Evaluación documental S3 (contingencia SGP): MISMA regla para el menú y para el guard de la ruta. «Administrador institucional» es el rótulo del rol `administrador`. */
+export const ROLES_EVALUACION_S3: readonly Rol[] = ['administrador'];

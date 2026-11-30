@@ -2109,6 +2109,294 @@ Sin datos personales ni valores.
 - **Mesas:** la presentación de la procedencia (`ia_rescate`) y de las decisiones automáticas en las Mesas es la subfase
   1.6B.
 
+### 7.37 Evaluación documental S3 (contingencia del SGP) · capa de acceso SOLO LECTURA
+
+Los documentos que el SGP (la plataforma anterior) guardó viven en S3. SIPRA los lee **sin escribir jamás en S3**.
+
+- **Alcance:** bucket `new-docs-practicas`, región `us-east-1`, prefijo `docs/`. `old-docs-practicas` no está integrado:
+  la configuración solo admite `new-docs-practicas` (`BUCKETS_CONTINGENCIA_S3`).
+- **Puerto** `LectorContingenciaS3Port` (`domain/ports/out/lector-contingencia-s3.port.ts`): `listar`, `metadatos`,
+  `existe` y `abrir`. No declara ninguna operación de escritura.
+  - `listar` admite `token` (paginación real) y `desdeClave` (StartAfter, respaldo de reanudación).
+  - `existe` distingue *existe*, *no existe* (404), *acceso denegado* (403) y *error AWS*. La falta de credenciales se
+    propaga como error y nunca se confunde con «no existe».
+- **Adaptador** `LectorContingenciaS3Adapter` (AWS SDK v3, `@aws-sdk/client-s3`). El SDK se carga diferido, solo si la
+  contingencia está habilitada. El cliente se envuelve en `ClienteS3SoloLectura`, que acepta únicamente `ListObjectsV2`,
+  `HeadObject` y `GetObject`, tanto en tipos como en ejecución. Una prueba recorre los archivos de la integración buscando
+  comandos de escritura y debe encontrar cero.
+- **Prefijo, defensa en profundidad:** además de la política IAM, la aplicación rechaza antes de llamar a AWS toda key
+  que no empiece exactamente por `docs/`, o que contenga `.`/`..`, `//` o caracteres de control. Las keys se usan tal como
+  las devuelve S3 (Unicode NFC/NFD, tildes, ñ, espacios): nunca se normalizan ni se reconstruyen.
+- **Lectura** por streaming, con un límite doble (`S3_CONTINGENCIA_MAX_OBJECT_MB`, 50 de fábrica): se rechaza antes de
+  leer si el tamaño declarado lo supera, y se corta el flujo si entrega más bytes. Nada se escribe a disco.
+- **Credenciales:** cadena estándar del SDK. En local, un perfil de solo lectura (`AWS_PROFILE=sipra-historico-read`);
+  al desplegar, un rol IAM. No hay llaves en el código, en `.env.example` ni en la base. El perfil local actual usa llaves
+  de larga duración: conviene migrarlo a IAM Identity Center o a un rol asumido.
+- **Logs:** operación, bucket, hash SHA-256 de la key (16 hex), bytes, duración, resultado y código AWS. Nunca la key, el
+  mensaje de error de AWS ni el contenido.
+- **Configuración:** `AWS_S3_CONTINGENCIA_ENABLED` (apagada de fábrica), `AWS_S3_REGION`, `AWS_S3_NEW_BUCKET`,
+  `AWS_S3_NEW_PREFIX`, `S3_CONTINGENCIA_MAX_OBJECT_MB` y `S3_CONTINGENCIA_MAX_KEYS`. Si se habilita sin región válida o
+  con un prefijo inválido, la API no arranca.
+- **Smoke real opcional:** `AWS_S3_CONTINGENCIA_LIVE_TEST=true npm run s3:contingencia:smoke`. Lista 3 objetos, lee 1 KiB
+  en memoria y comprueba que ETag, tamaño y fecha no cambiaron.
+
+### 7.38 Evaluación documental S3 · carpeta → práctica → estudiante → identidad → documento
+
+Pipeline único de **evaluación** (sustituye al «inventario» de la 0.60.0). Fuente principal: el propio bucket. El Excel
+SGP no se usa: no es requisito, no es fuente y su ausencia no afecta nada.
+
+**Flujo:** S3 → carpeta/práctica → estudiante → identidad → documento → evaluación → datos estructurados.
+
+**Relación demostrada: carpeta = MD5(source_record_id).** El nombre de `docs/<carpeta>/` es el MD5 en hexadecimal del id
+de práctica del SGP (la columna «#» de la exportación, que el histórico guarda como `source_record_id`).
+- Pruebas: 632 de 632 carpetas, sin colisiones. MD5, SHA-1 y SHA-256 de la cédula dieron 0 coincidencias.
+- **Una carpeta es una práctica**: un estudiante con dos prácticas tiene dos carpetas.
+- La función `carpetaDeSourceRecordId` está probada. La búsqueda inversa calcula el MD5 de las prácticas **existentes** del
+  serving publicado (`practicasSgpPorMd5`); no hay fuerza bruta.
+- Vínculo (`decidirVinculo`, método `md5_source_record_id`, confianza `exact`):
+  - `exact`: una práctica con estudiante;
+  - `practica_no_disponible`: MD5 válido sin práctica en el histórico, por ejemplo posterior al corte. Se conserva y se
+    resolverá en cuanto se publique un histórico nuevo, porque la etapa 3 relee el serving;
+  - `unmatched`: el nombre no es un MD5;
+  - `ambiguous`: más de una práctica con ese MD5.
+
+**Etapas** (cada paso es una página de S3, un lote de documentos o un lote de carpetas, y se confirma en una transacción
+corta junto con su punto de control):
+
+1. **Descubriendo documentos.** Recorre `ListObjectsV2` de `docs/` sin descargar nada. Da el total real de objetos,
+   bytes, carpetas y páginas. La barra es indeterminada, con contador, objetos/segundo y tiempo.
+2. **Evaluando documentos.** Dos fases:
+   - **Registro, niveles 1 y 2:** metadata (key exacta, hash, extensión, tamaño, ETag, fecha), clasificación por nombre y
+     vínculo de la carpeta.
+   - **Cola de contenido, nivel 3:** GetObject bajo demanda (en memoria, nunca a disco), SHA-256 del contenido, formato
+     real por firma de bytes y lectura local:
+     - PDF: texto nativo con pdf.js; si no hay texto útil, OCR con Tesseract de las primeras `CONTINGENCIA_S3_OCR_MAX_PAGINAS`
+       páginas;
+     - PNG y JPEG: OCR;
+     - DOCX, XLSX y PPTX: XML del paquete;
+     - DOC, XLS y PPT binarios, y GIF, TIFF, WEBP y BMP: `no_soportado` (no hay lector local seguro);
+     - vacíos: `ilegible`.
+
+     Después se clasifica por contenido, con los clasificadores EPS y ARL de SIPRA más reglas propias. El contenido manda
+     sobre el nombre, pero nunca lo empeora.
+   - **Prioridad de la cola:** identidad primero (EPS, ARL, contrato, certificado laboral, acta, documentos
+     institucionales y el resto). Todos los documentos terminan evaluados.
+   - **Porcentaje real:** documentos evaluados / total descubierto.
+3. **Resolviendo estudiantes y prácticas.** Relee el serving y revalida los vínculos. Recalcula la identidad de cada
+   carpeta y la consolida por estudiante:
+   - cédulas exactas distintas para un mismo `student_key` → todas ambiguas;
+   - una carpeta sin identidad hereda la cédula exacta de otra práctica del mismo estudiante. Si la carpeta es ambigua por
+     documentos con varias personas, hereda solo si esa cédula aparece en sus propios documentos.
+4. **Consolidando resultados.** Documento → práctica (`exact` solo a través de una carpeta exacta) y conteos. Solo tras una
+   evaluación **completa**, marca `no_observado` lo que ya no aparece; nunca borra.
+
+**Definición de completado** (barrera en el código):
+- La ejecución solo pasa a `completado` si **todos** los objetos descubiertos están en un estado terminal: `evaluado`,
+  `ilegible`, `no_soportado` o `error` (= error **definitivo**, rotulado así en la UI).
+- Si al consolidar queda alguno sin estado terminal, la ejecución vuelve a «Evaluando».
+- Los errores recuperables del lector local o de la lectura de S3 se reintentan hasta 3 veces (`MAX_INTENTOS_DOCUMENTO`)
+  antes de ser definitivos. Las fallas de acceso a S3 (red, credenciales, permisos) no consumen intentos: los documentos
+  vuelven a la cola y la ejecución se reanuda sola.
+- Lo evaluado con un evaluador anterior (`datos.version` ≠ `VERSION_EVALUADOR`), o los DOC/XLS/PPT que antes no tenían
+  lector, se vuelve a evaluar antes de cerrar la etapa.
+
+**DOC/XLS/PPT binarios** (`ole_texto`, migración `1756000032000`): extracción **segura** por bytes. Busca secuencias
+legibles en UTF-16LE y en 8 bits, sin interpretar la estructura OLE ni ejecutar macros. La calidad es baja, pero basta para
+clasificar y extraer identificaciones y fechas.
+
+**Datos por tipo** (`extraerDatosPorTipo`, versión `evaluacion/3`). Lo que no aparece queda `null`; nunca se inventa.
+
+| Ámbito | Datos |
+|---|---|
+| Común | periodo, modalidad, empresa, fechas |
+| EPS | régimen, estado, tipo de afiliado, fecha |
+| ARL | clase de riesgo, estado, fecha |
+| Contratos | tipo, inicio, finalización |
+| Certificados laborales | cargo, desde, hasta, «con funciones» (sin copiar el texto de las funciones) |
+| Planes de mejoramiento | tipo, estado, presencia de seguimiento y de documento final |
+| Seguimientos | etapa, fecha, indicadores |
+| Evaluación de desempeño | etapa, fecha, resultado numérico |
+
+La razón social de una persona natural (sin sigla societaria) y los NIT van cifrados, nunca en claro.
+
+**Resiliencia del trabajador.** El ciclo de la CLI nunca termina por un error. Ante una caída de PostgreSQL, de la red o de
+AWS reintenta con espera creciente, hasta 5 minutos. Tras reiniciar el PC, se ejecuta
+`C:\app_sipra_2\contingencia_s3\reanudar-evaluacion.cmd` (`trabajar`), que continúa la misma ejecución desde su punto de
+control sin reprocesar lo terminal. El registro va a `C:\app_sipra_2\contingencia_s3\logs\` y no contiene PII.
+
+**Estado de cada documento** (`estado_proceso`, separado de `tipo_documental`): descubierto, metadata_ok,
+clasificado_nombre, pendiente_contenido, leyendo, texto_extraido, ocr, evaluado, no_soportado, ilegible y error.
+- Ningún objeto desaparece. El catálogo `cat_tipos_documentales` (28 tipos, con `otro` y `no_determinado`) incluye los
+  documentos que SIPRA no modela (planes de mejoramiento, evaluaciones de desempeño, seguimientos, manuales, finalización…).
+- Estos documentos viven en `contingencia_s3`. No entran a `public.documentos` hasta que se decida qué parte pasa al
+  expediente formal.
+
+**Datos estructurados y PII.** No se guarda el texto, solo:
+- `datos` (no personal): EPS, ARL, fechas, indicadores, número de identificaciones y de NIT, resultado de los
+  clasificadores y motivo de lectura;
+- `pii_cifrada` (AES-256-GCM): identificaciones encontradas, nombre del titular y NIT;
+- `identificaciones_hmac`: HMAC-SHA256 de cada número, para comparar y buscar sin descifrar.
+
+**Identificación.**
+- Solo cuentan números **etiquetados** («C.C.», «cédula de ciudadanía», «identificado con…», «documento de identidad»),
+  normalizados con `normalizarDocumento` de SIPRA y razonables (6 a 10 dígitos, sin cero inicial, no repetidos). Un NIT
+  nunca es una cédula y un número suelto no cuenta.
+- En los certificados de EPS se usa el campo «afiliado» del extractor de SIPRA.
+- Los certificados EPS y ARL de una sola persona son evidencia de **titular**. Un documento con varias identificaciones
+  (por ejemplo, un contrato con el representante legal) se marca `multiple`.
+
+**Regla de confianza** (`decidirIdentidad`; no adivina):
+
+| Resultado | Cuándo |
+|---|---|
+| `exact` | El mismo número en dos o más documentos **independientes** (contenido distinto, por SHA-256; dos copias del mismo archivo no cuentan) y sin otro titular distinto. |
+| `probable` | Una sola fuente confiable y sin contradicción. |
+| `ambiguous` | Titulares distintos (por ejemplo, el estudiante figura como beneficiario en la EPS de otra persona), empate entre números o solo documentos con varias personas. |
+| `unmatched` | Ninguna identificación utilizable. |
+
+Se revisó si existía una fuente institucional de cédula para las prácticas SGP y no la hay:
+- `public.usuarios.documento` solo cubre la operación actual;
+- el histórico guarda únicamente `student_key`, y la clave HMAC `v1` con que se calculó no está disponible localmente.
+
+Si esa clave aparece, el camino institucional (`identidad_metodo = fuente_institucional`) tendría prioridad.
+
+**Persistencia segura de la cédula.** SIPRA no tenía un servicio de cifrado de PII, así que `CifradorPiiS3` se creó dentro
+del módulo:
+- AES-256-GCM con IV aleatorio y AAD fija;
+- subclaves HKDF para cifrar y para el HMAC;
+- clave de entorno **separada** `CONTINGENCIA_S3_CLAVE_PII` (32 bytes en base64; en GCP, Secret Manager; en local, el
+  `.env`, que está fuera de Git).
+
+En la carpeta se guardan `cedula_cifrada`, `cedula_hmac`, `nombre_cifrado`, `identidad_estado`/`metodo`/`evidencia` (solo
+códigos) e `identidad_objetos` (IDs internos de los documentos de evidencia). Un `CHECK` impide guardar cédula salvo en
+`exact` o `probable`.
+
+En la UI la cédula aparece **enmascarada** (`••••••0101`), como en las mesas. «Ver cédula»
+(`POST …/carpetas/:id/identidad`) la descifra y deja en la auditoría inmutable `cedula_contingencia_consultada`, sin el
+valor. La búsqueda por cédula va por `POST` y compara por HMAC.
+
+**Trabajador y reanudación.** El trabajo largo lo hace la CLI `npm run s3:evaluacion` (o la API en dev con
+`CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO`, que en pre y prod está prohibido), con un arriendo en la base de 120 s que se
+renueva en cada paso.
+- Al tomar el arriendo, los documentos que quedaron «leyendo» vuelven a la cola.
+- Ante una falla de S3 o de red, los documentos afectados vuelven a la cola y la ejecución pasa a `error`. El trabajador
+  la reanuda solo, con espera creciente (1, 2, 4 y 8 minutos, hasta 10).
+- Pausar y cancelar se aplican entre lotes, y nada se borra.
+- Si se reinicia el PC: `npm run s3:evaluacion -- trabajar` continúa desde el último punto de control.
+- «Reintentar errores» reencola solo los documentos fallidos y, si hace falta, reabre la ejecución.
+- Hay idempotencia por key; un documento ya evaluado con el mismo ETag no se vuelve a leer.
+
+**Concurrencia y memoria:**
+- `CONTINGENCIA_S3_CONCURRENCIA`: documentos en paralelo, 4 de fábrica;
+- `CONTINGENCIA_S3_OCR_CONCURRENCIA`: OCR en paralelo, 2;
+- `CONTINGENCIA_S3_OCR_MAX_PAGINAS`: páginas con OCR por documento, 2;
+- con RSS por encima de `CONTINGENCIA_S3_MEMORIA_MAX_MB` (1536) la concurrencia baja a 1;
+- objetos de más de `S3_CONTINGENCIA_MAX_OBJECT_MB` (50) quedan `no_soportado` sin leerse.
+
+**Métricas reales por ejecución:**
+- llamadas ListObjectsV2, HeadObject y GetObject;
+- bytes leídos de S3;
+- documentos con texto nativo, con OCR, no soportados, ilegibles y con error;
+- errores de AWS;
+- duración media;
+- documentos y carpetas por minuto.
+
+No se estima el costo económico sin tarifas: la transferencia de salida de GetObject es proporcional al volumen leído.
+
+**API** `/api/v1/contingencia-s3/evaluacion`, solo `administrador` (rótulo «Administrador institucional»):
+- estado;
+- `POST ejecuciones`: completa con «EVALUAR TODO», o prueba de 1 a 1000 carpetas;
+- `pausar`, `reanudar`, `cancelar` y `reintentar-errores`;
+- carpetas (filtros por práctica, identidad, identificador y errores) y `buscar-por-documento`;
+- detalle, `identidad` (auditada) y objetos.
+
+Las acciones quedan auditadas (`evaluacion_s3_*`).
+
+**Pantalla Gestión → «Evaluación documental S3»** (ruta existente `/gestion/inventario-s3`). El menú y el guard usan la
+misma regla: `ROLES_EVALUACION_S3 = ['administrador']`, y la matriz menú↔guard de las pruebas lo verifica. Muestra resumen,
+barra real, métricas y controles (iniciar, pausar, reanudar, cancelar y reintentar errores), las carpetas con búsqueda y
+filtros, y el detalle con todos sus documentos. Consulta el estado cada 2,5 s; el navegador no es necesario para que el
+trabajo avance.
+
+**Pruebas:**
+- `evaluacion-s3.spec.ts`;
+- `npm run test:pg:evaluacion-s3`: 30 comprobaciones sobre PostgreSQL efímero, que cubren migración y reversión,
+  privilegios, pausa, caída con documentos «leyendo», falla de red de S3, reanudación, 100 %, métricas, reglas de
+  identidad, herencia entre prácticas, ninguna cédula ni texto en claro en la base, enmascarado, búsqueda por HMAC,
+  reintento de errores, re-evaluación sin GetObject y que nada fuera de `contingencia_s3` cambie;
+- prueba real de 5 carpetas (52 documentos, 14 con OCR, 0 errores, 64 s; identidades: 2 exactas, 1 probable y 2 ambiguas
+  por contradicción real).
+
+### 7.39 Evaluación documental S3 · VALIDACIÓN institucional de documentos históricos
+
+**Procesar no es validar.** El **procesamiento** responde «¿pudimos leer y entender el documento?»; sus estados son
+pendiente_contenido, leyendo, procesado (método texto nativo, OCR, DOCX…), ilegible, no_soportado y error definitivo.
+La **validación** responde «¿cumple las reglas institucionales de SIPRA?»; sus estados son pendiente, cumple, no_cumple,
+requiere_revision, no_aplica, no_evaluable y error. Un documento leído no es, por eso, un documento válido. La
+migración `1756000033000` renombró `evaluado` a `procesado` y agregó la validación.
+
+**Reglas reutilizadas** (auditoría del código; no se crearon criterios nuevos):
+
+| Tipo | Validador o regla de SIPRA | Reglas aplicadas |
+|---|---|---|
+| EPS | `clasificarDocumentoEps`; `normalizarEstadoReportado`; `evaluarVigenciaCertificado` (comparacion-eps) con el parámetro `arl.dias_vigencia_eps` = 30; `decidirEps` (1.6A) para la verificación oficial | tipo, identidad, estado reportado ACTIVO, vigencia de 30 días, EPS, régimen, y afiliación verificada oficialmente (QR o ADRES: siempre no evaluable en el histórico) |
+| ARL | `clasificarDocumentoArl`; `analizarCertificadoArl`; lógica de `decidirArl` (1.6A); catálogo: «la cobertura debe iniciar antes del inicio de la práctica» | tipo, identidad, ARL reconocida, cobertura no posterior al inicio, empresa (no aplica: el histórico no conserva el NIT) |
+| RUT | `vigenciaRut` (vigencia indefinida) | tipo de persona, NIT presente, vigencia (no aplica), coherencia con la empresa (no evaluable) |
+| Cámara | `estadoRegistralDesdeEtiqueta`; `POLITICA_CAMARA_POR_DEFECTO` (sin antigüedad máxima) | tipo, estado registral (solo con etiqueta explícita), NIT, antigüedad (no aplica) |
+| Contrato laboral | catálogo: «la vigencia cubre la duración del periodo de práctica» | identidad, cubre el periodo, firmas y membrete (no evaluable: criterio visual) |
+| Contrato de aprendizaje | catálogo: «fechas coherentes con las registradas» | identidad, fechas coherentes, firmas (no evaluable) |
+| Certificado laboral (con funciones) | catálogo: identifica al estudiante, cargo y funciones, 30 días | identidad, cargo, funciones, vigencia de 30 días |
+| Acta de inicio | catálogo: «fechas dentro del periodo»; `planificarDecisionActa` es de decisión humana y no se reutiliza | identidad, fechas dentro del periodo, firmas (no evaluable) |
+| Documento de identidad | catálogo: «corresponde al estudiante» | identidad |
+| Planes de mejoramiento, seguimientos, evaluaciones, manuales y otros | sin regla institucional formal | `no_aplica`; se conservan la clasificación, los datos y los vínculos |
+
+**Vigencia histórica.**
+- La regla institucional es `evaluarVigenciaCertificado(fechaExpedicion, ahora, diasVigencia)`: un máximo de 30 días entre
+  la expedición y la fecha de referencia (`arl.dias_vigencia_eps`; para el certificado laboral con funciones, el catálogo).
+  En la operación actual, `ahora` es la fecha actual.
+- En el histórico **nunca** se usa la fecha actual. La fecha de referencia es la de la práctica en el SGP: primero
+  `fecha_creacion` del registro y, en su defecto, `fecha_inicio` (serving publicado).
+- El `LastModified` de S3 no se usa, porque los objetos se migraron en 2026.
+- Expedición posterior a la fecha de referencia: `no_evaluable` (se desconoce la fecha real de presentación).
+- Sin fecha de referencia o sin fecha de expedición: `no_evaluable`, nunca `no_cumple`.
+- La fecha de expedición de la EPS es la del extractor institucional (`extraerCamposEps`) y la de afiliación ARL la de
+  `analizarCertificadoArl`. Nunca se toma «la primera fecha del documento»: ese defecto (en `evaluacion/3` y `/4`) se
+  corrigió en `evaluacion/5`, con relectura dirigida de las EPS y ARL ya procesadas.
+
+**Identidad.** Cada documento se compara, por HMAC, con la cédula demostrada de la práctica: coincide (cumple),
+conflicto (requiere revisión, nunca rechazo) o no evaluable. Es no evaluable cuando la identidad de la práctica no está
+demostrada, cuando el documento no trae identificación o cuando la identidad salió de ese mismo documento (sería
+circular). Una EPS en la que el afiliado figura como BENEFICIARIO no cuenta como evidencia de titular para la identidad
+principal.
+
+**Resultado del documento:**
+- `no_cumple`: alguna regla central no se cumple;
+- `requiere_revision`: alguna regla central pide revisión;
+- `cumple`: todas las reglas centrales se cumplen;
+- `no_evaluable`: en los demás casos, o si el documento no pudo procesarse;
+- `no_aplica`: el tipo no tiene reglas institucionales.
+
+**Persistencia.** `contingencia_s3.validaciones` guarda un registro por documento y regla: versión (`validacion/1`),
+resultado, si es central, fecha de referencia y su fuente, detalle en códigos y valores no personales, y documentos de
+evidencia por ID. Las reglas que dejan de aplicar se marcan no vigentes; nada se borra. En `objetos` se guardan
+`validacion_estado` y los conteos de reglas cumplidas, incumplidas y en revisión. Ninguna cédula, nombre ni texto.
+
+**Flujo.**
+- La validación es incremental: tras cada lote se validan las carpetas tocadas, solo con datos ya persistidos y sin
+  descargar.
+- La etapa 4, **«Validando reglas institucionales»**, revalida todas las carpetas con la identidad ya consolidada. Las
+  etapas quedan: 1 descubriendo, 2 procesando, 3 resolviendo, 4 validando y 5 consolidando.
+- **Completado** exige procesamiento terminal **y** validación terminal en todos los documentos (barrera doble).
+- `npm run s3:evaluacion -- validar <id>` valida lo ya procesado sin descargar, por ejemplo con la ejecución pausada.
+
+**Alcance.** Es un diagnóstico dentro de `contingencia_s3`. No aprueba ni rechaza documentos actuales, no toca
+`public.documentos` ni prácticas, y no crea decisiones humanas.
+
+**UI.** Dos barras: «Procesamiento documental» (procesados / total) y «Validación de reglas institucionales»
+(validados / total). Métricas de validación. Por documento: estado de procesamiento, método de lectura, estado de
+validación y reglas ✓/✗/?. Al seleccionar un documento se ven sus reglas, con resultado, motivo legible y fecha de
+referencia.
+
 ---
 
 ## 8. Cumplimiento normativo
@@ -4016,6 +4304,64 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.62.0 — 29 de noviembre de 2026
+
+**Evaluación documental S3 · validación institucional** (detalle en §7.39). Procesar y validar quedan separados.
+
+- Migración `1756000033000-EvaluacionS3Validacion`:
+  - `evaluado` pasa a `procesado`;
+  - `validacion_estado` y la tabla `contingencia_s3.validaciones` (resultado por regla);
+  - etapa «validando» y métricas de validación;
+  - corrección: la EPS de un BENEFICIARIO no es evidencia de titular.
+- Reglas reutilizadas: `evaluarVigenciaCertificado` (30 días, `arl.dias_vigencia_eps`), `normalizarEstadoReportado`,
+  `decidirArl` (1.6A), `vigenciaRut`, `estadoRegistralDesdeEtiqueta` y `CRITERIOS_DOCUMENTALES`. La vigencia histórica
+  se mide contra la fecha de la práctica SGP, nunca contra la actual.
+- `evaluacion/5`: la fecha de expedición EPS y la de afiliación ARL salen de los extractores institucionales (no de «la
+  primera fecha»). Relectura dirigida de EPS y ARL al reanudar.
+- Barrera doble de completado (procesamiento y validación). La UI muestra dos barras y el detalle de reglas por
+  documento.
+
+### 0.61.0 — 29 de noviembre de 2026
+
+**Evaluación documental S3** (detalle en §7.38). Reemplaza el «inventario» de la 0.60.0 por un pipeline único de
+evaluación. Sin dependencia del Excel.
+
+- Migración `1756000031000-EvaluacionDocumentalS3`. Traduce estados y etapas y agrega:
+  - `estado_proceso` por documento, cola con prioridad, resultado de lectura, `datos` (no personales), PII cifrada y
+    HMAC de las identificaciones;
+  - identidad cifrada por carpeta y `practica_no_disponible`;
+  - métricas reales de S3 y de lectura.
+- Carpeta → práctica por la búsqueda inversa `MD5(source_record_id)` de las prácticas existentes (sin fuerza bruta). Se
+  retira `CONTINGENCIA_S3_ID_SGP_MAXIMO`.
+- Lectura local de contenido (pdf.js, Tesseract, DOCX/XLSX/PPTX), clasificación por contenido, datos estructurados e
+  identidad con regla de confianza. `CifradorPiiS3` (AES-256-GCM + HMAC, `CONTINGENCIA_S3_CLAVE_PII`).
+- Trabajador con recuperación de lecturas interrumpidas y reanudación automática tras fallas transitorias. La CLI
+  `s3:evaluacion` sustituye a `s3:inventario`.
+- API `/contingencia-s3/evaluacion`: reintentar errores, búsqueda por cédula (HMAC, POST) y consulta auditada de la cédula.
+- Pantalla Gestión → **Evaluación documental S3**: menú y guard con la misma regla (`ROLES_EVALUACION_S3`).
+- Barrera de completado, reintentos (3) antes del error definitivo, lectura local de DOC/XLS/PPT binarios (`ole_texto`,
+  migración `1756000032000`), datos por tipo (`evaluacion/3`) y trabajador resistente a caídas de PostgreSQL.
+- Nuevas variables: `CONTINGENCIA_S3_CLAVE_PII`, `CONTINGENCIA_S3_CONCURRENCIA`, `CONTINGENCIA_S3_OCR_CONCURRENCIA`,
+  `CONTINGENCIA_S3_OCR_MAX_PAGINAS` y `CONTINGENCIA_S3_MEMORIA_MAX_MB`. Dependencia explícita: `jszip`.
+
+### 0.60.0 — 29 de noviembre de 2026
+
+**Contingencia documental del SGP en Amazon S3** (detalle en §7.37 y §7.38). Solo lectura sobre S3. Todo apagado de
+fábrica.
+
+- Capa de acceso: `LectorContingenciaS3Port` y `LectorContingenciaS3Adapter` (AWS SDK v3, solo ListObjectsV2,
+  HeadObject y GetObject), restricción al prefijo `docs/`, streaming con límite de tamaño, logs con el hash de la key y
+  smoke real opcional. Nueva dependencia: `@aws-sdk/client-s3`. `@aws-sdk/*` queda prohibido en el dominio y en la capa de
+  aplicación (ESLint).
+- Inventario persistente: migración `1756000030000-ContingenciaS3Inventario` (esquema `contingencia_s3`: `ejecuciones`,
+  `carpetas`, `objetos` y `cat_tipos_documentales`), caso de uso, adaptador PostgreSQL, trabajador con arriendo, CLI
+  `s3:inventario` y API `/contingencia-s3/inventario` (solo administrador, auditada).
+- Pantalla Gestión → Inventario S3.
+- Hallazgo: la carpeta es MD5 del id de práctica SGP; el vínculo carpeta → práctica → estudiante seudónimo es exacto.
+- Nuevas variables: `AWS_S3_CONTINGENCIA_ENABLED`, `AWS_S3_REGION`, `AWS_S3_NEW_BUCKET`, `AWS_S3_NEW_PREFIX`,
+  `S3_CONTINGENCIA_MAX_OBJECT_MB`, `S3_CONTINGENCIA_MAX_KEYS`, `CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO` (solo dev) y
+  `CONTINGENCIA_S3_ID_SGP_MAXIMO`.
 
 ### 0.59.1 — 27 de noviembre de 2026
 

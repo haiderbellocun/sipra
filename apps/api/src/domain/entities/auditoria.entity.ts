@@ -3,6 +3,13 @@
  * aplicación (ver migración). Ninguna función puede modificar el histórico.
  */
 export enum AccionAuditada {
+  EVALUACION_S3_INICIADA = 'evaluacion_s3_iniciada',
+  EVALUACION_S3_PAUSADA = 'evaluacion_s3_pausada',
+  EVALUACION_S3_REANUDADA = 'evaluacion_s3_reanudada',
+  EVALUACION_S3_CANCELADA = 'evaluacion_s3_cancelada',
+  EVALUACION_S3_ERRORES_REINTENTADOS = 'evaluacion_s3_errores_reintentados',
+  /** Cédula/nombre en claro de una carpeta de la contingencia S3 (solo el hecho; nunca el valor). */
+  CEDULA_CONTINGENCIA_CONSULTADA = 'cedula_contingencia_consultada',
   SESION_INICIADA = 'sesion_iniciada',
   EXPEDIENTE_CONSULTADO = 'expediente_consultado',
   DOCUMENTO_VISUALIZADO = 'documento_visualizado',

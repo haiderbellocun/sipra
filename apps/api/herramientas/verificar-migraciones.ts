@@ -289,16 +289,32 @@ async function main(): Promise<void> {
     await ds.destroy();
     ds = await abrir(bases.hist, MIGRACIONES);
     const hist = await ds.runMigrations({ transaction: 'each' });
-    comprobar('la 25, la 26, la 27, la 28 y la 29 se aplican solas sobre una base ya poblada', hist.length === 5 && hist[0].name.startsWith('HistoricoSgp')
+    comprobar('la 25 a la 33 se aplican solas sobre una base ya poblada', hist.length === 9 && hist[0].name.startsWith('HistoricoSgp')
       && hist[1].name.startsWith('HistoricoPreparacionCarga') && hist[2].name.startsWith('HistoricoCorrespondenciaPracticas')
-      && hist[3].name.startsWith('HistoricoServingAnalitico') && hist[4].name.startsWith('DocumentoAutoDevuelto'), hist.map((m) => m.name).join(','));
+      && hist[3].name.startsWith('HistoricoServingAnalitico') && hist[4].name.startsWith('DocumentoAutoDevuelto')
+      && hist[5].name.startsWith('ContingenciaS3Inventario') && hist[6].name.startsWith('EvaluacionDocumentalS3') && hist[7].name.startsWith('EvaluacionS3LecturaOle') && hist[8].name.startsWith('EvaluacionS3Validacion'), hist.map((m) => m.name).join(','));
     const tablaCorr = async (): Promise<boolean> => (await ds.query(`SELECT to_regclass('historico.practica_correspondencia') IS NOT NULL AS hay`))[0].hay as boolean;
     const tablaServing = async (): Promise<boolean> => (await ds.query(`SELECT to_regclass('historico.serving_practicas') IS NOT NULL AND to_regclass('historico.serving_publicacion') IS NOT NULL AS hay`))[0].hay as boolean;
     const usoApp = async (): Promise<boolean> => (await ds.query(`SELECT has_schema_privilege('sipra_app', 'historico', 'USAGE') AS v`))[0].v as boolean;
     // La 29 (estado auto_devuelto, 1.6A) es la última: se baja primero (sin filas auto_devuelto, revierte limpio).
     const admiteAutoDevuelto = async (): Promise<boolean> => (await ds.query(
       `SELECT pg_get_constraintdef(oid) LIKE '%auto_devuelto%' AS si FROM pg_constraint WHERE conname = 'ck_documentos_estado'`))[0].si as boolean;
+    // La 30 (inventario S3, esquema aislado contingencia_s3) es la última: baja primero y no toca nada más.
+    const esquemaS3 = async (): Promise<boolean> => (await ds.query(`SELECT to_regnamespace('contingencia_s3') IS NOT NULL AS hay`))[0].hay as boolean;
+    const bajar30 = async (etq: string): Promise<void> => {
+      comprobar(`${etq}: la 30 crea el esquema contingencia_s3`, await esquemaS3());
+      const antes = await huellaPublica(ds);
+      await ds.undoLastMigration({ transaction: 'each' }); // 33: validación (mismo esquema)
+      await ds.undoLastMigration({ transaction: 'each' }); // 32: lectura OLE (mismo esquema)
+      await ds.undoLastMigration({ transaction: 'each' }); // 31: evaluación documental (mismo esquema)
+      comprobar(`${etq}: down de EvaluacionDocumentalS3 deja el esquema de la 30`, await esquemaS3()
+        && !(await registradas(ds)).some((x) => x.startsWith('EvaluacionDocumentalS3')));
+      await ds.undoLastMigration({ transaction: 'each' });
+      comprobar(`${etq}: down de ContingenciaS3Inventario elimina solo su esquema`, !(await esquemaS3()) && (await huellaPublica(ds)) === antes
+        && !(await registradas(ds)).some((x) => x.startsWith('ContingenciaS3Inventario')));
+    };
     const bajar29 = async (etq: string): Promise<void> => {
+      await bajar30(etq);
       comprobar(`${etq}: la 29 admite el estado auto_devuelto`, await admiteAutoDevuelto());
       await ds.undoLastMigration({ transaction: 'each' });
       comprobar(`${etq}: down de DocumentoAutoDevuelto (sin filas) restituye el CHECK anterior`, !(await admiteAutoDevuelto()));
@@ -370,6 +386,14 @@ async function main(): Promise<void> {
     });
     // La 29 (auto_devuelto, sin filas) y luego la 28, la 27, la 26 y la 25 (histórico, vacío) bajan primero y limpio: así la 24
     // vuelve a ser la última para el bloque de la carta.
+    await ds.undoLastMigration({ transaction: 'each' });
+    comprobar('B: down de EvaluacionS3Validacion (33): limpio', !(await registradas(ds)).some((x) => x.startsWith('EvaluacionS3Validacion')));
+    await ds.undoLastMigration({ transaction: 'each' });
+    comprobar('B: down de EvaluacionS3LecturaOle (32): limpio', !(await registradas(ds)).some((x) => x.startsWith('EvaluacionS3LecturaOle')));
+    await ds.undoLastMigration({ transaction: 'each' });
+    comprobar('B: down de EvaluacionDocumentalS3 (31): limpio', !(await registradas(ds)).some((x) => x.startsWith('EvaluacionDocumentalS3')));
+    await ds.undoLastMigration({ transaction: 'each' });
+    comprobar('B: down de ContingenciaS3Inventario (30): limpio', !(await registradas(ds)).some((x) => x.startsWith('ContingenciaS3Inventario')));
     await ds.undoLastMigration({ transaction: 'each' });
     comprobar('B: down de DocumentoAutoDevuelto (29) sin filas: limpio', !(await registradas(ds)).some((x) => x.startsWith('DocumentoAutoDevuelto')));
     await ds.undoLastMigration({ transaction: 'each' });

@@ -24,7 +24,14 @@ const ok = (d: string, c: boolean, x = '') => { if (!c) fallos += 1; console.log
   const ds = await new DataSource({ type: 'postgres', url: urlDe(nombre), migrations: MIGRACIONES }).initialize();
   try {
     const aplicadas = await ds.runMigrations({ transaction: 'each' });
-    ok(`todas las migraciones aplican desde cero (${aplicadas.length}), la última es DocumentoAutoDevuelto`, aplicadas[aplicadas.length - 1]?.name === 'DocumentoAutoDevuelto1756000029000', aplicadas[aplicadas.length - 1]?.name);
+    ok(`todas las migraciones aplican desde cero (${aplicadas.length}); a DocumentoAutoDevuelto la siguen las dos de la contingencia S3`,
+      aplicadas.map((m) => m.name).slice(-5).join(',') === 'DocumentoAutoDevuelto1756000029000,ContingenciaS3Inventario1756000030000,EvaluacionDocumentalS31756000031000,EvaluacionS3LecturaOle1756000032000,EvaluacionS3Validacion1756000033000',
+      aplicadas.map((m) => m.name).slice(-5).join(','));
+    // La 33, la 32, la 31 y la 30 (contingencia S3, esquema aislado) se bajan primero para que la 29 vuelva a ser la última.
+    await ds.undoLastMigration({ transaction: 'each' });
+    await ds.undoLastMigration({ transaction: 'each' });
+    await ds.undoLastMigration({ transaction: 'each' });
+    await ds.undoLastMigration({ transaction: 'each' });
     await ds.query(`INSERT INTO cat_escuela (codigo, nombre) VALUES ('m', 'm')`);
     const est = randomUUID(); const pr = randomUUID(); const doc = randomUUID();
     await ds.query(`INSERT INTO usuarios (id, correo, nombre, rol) VALUES ($1, $2, 'Sintetico', 'estudiante')`, [est, `${est}@x.example`]);

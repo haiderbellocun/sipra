@@ -329,6 +329,7 @@ export class ShellComponent {
     if (/^\/practicas\/[^/]+/.test(limpia)) return 'Gestionar la práctica';
     if (limpia.startsWith('/gestion/usuarios')) return 'Gestión de usuarios';
     if (limpia.startsWith('/gestion/periodos')) return 'Gestión de periodos';
+    if (limpia.startsWith('/gestion/inventario-s3')) return 'Evaluación documental S3';
     const primera = limpia.split('/').filter(Boolean)[0] ?? 'inicio';
     return this.titulos[primera] ?? 'SIPRA';
   }

@@ -48,6 +48,21 @@ export type CompatibilidadVista = 'comun' | 'solo_actual' | 'regulatoria';
 export const COMPATIBILIDAD_VISTA: Record<'general' | 'estudiantes' | 'organizaciones' | 'documentos' | 'periodos' | 'exportaciones', CompatibilidadVista> = {
   general: 'comun', organizaciones: 'comun', periodos: 'comun', estudiantes: 'solo_actual', documentos: 'solo_actual', exportaciones: 'regulatoria',
 };
+type PestanaFuente = keyof typeof COMPATIBILIDAD_VISTA;
+
+/**
+ * ¿La pestaña existe en esta fuente? Actual muestra las seis; Histórico y Todos SOLO las comunes (General, Organizaciones y
+ * Períodos). Estudiantes y Documentos dependen del expediente de SIPRA y Exportaciones es regulatoria de la operación actual:
+ * en el recorrido normal no se ofrecen fuera de Actual (la pantalla «no disponible» queda como defensa interna).
+ */
+export function pestanaVisibleEn(pestana: PestanaFuente, fuente: FuenteReporte): boolean {
+  return fuente === 'current' || COMPATIBILIDAD_VISTA[pestana] === 'comun';
+}
+
+/** Al cambiar de fuente, una pestaña que no existe en la nueva lleva a General (nunca a una pantalla vacía o intermedia). */
+export function pestanaTrasCambioDeFuente<T extends PestanaFuente>(pestana: T, fuente: FuenteReporte): T | 'general' {
+  return pestanaVisibleEn(pestana, fuente) ? pestana : 'general';
+}
 
 const ESTADOS: Record<EstadoAnalitico, string> = { inscrito: 'Inscrito', en_practica: 'En práctica', cerrado: 'Cerrado', reprobado: 'Reprobado', anulado: 'Anulado' };
 export const etiquetaEstado = (e: string): string => ESTADOS[e as EstadoAnalitico] ?? e;

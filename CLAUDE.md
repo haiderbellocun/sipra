@@ -55,6 +55,14 @@ Estas no son convenciones: si se rompen, el lint o la base fallan.
   relajar esa comprobación ni declarar un catálogo `completo` sin el archivo
   oficial: el ingestor lo verifica y falla.
 - **La cola en proceso está prohibida** en `pre` y `prod`; allí va Cloud Tasks.
+- **Evaluación documental S3 (§7.37–7.38): S3 solo lectura.** Únicamente ListObjectsV2, HeadObject y GetObject sobre
+  `new-docs-practicas/docs/` (el prefijo se valida también en aplicación; `@aws-sdk/*` prohibido en dominio y aplicación).
+  Credenciales por la cadena estándar del SDK (perfil local de solo lectura o rol IAM), nunca en código ni `.env.example`.
+  Carpeta = MD5(`source_record_id`): una carpeta es una práctica. Lectura de contenido 100 % LOCAL (pdf.js, Tesseract,
+  DOCX/XLSX/PPTX); jamás IA externa. No se guarda el texto: solo datos estructurados; la cédula y el nombre van CIFRADOS
+  (AES-256-GCM, `CONTINGENCIA_S3_CLAVE_PII`, Secret Manager fuera de dev) con HMAC para buscar, y en la UI enmascarados
+  salvo la consulta auditada. Todo vive aislado en `contingencia_s3` (sin DELETE para `sipra_app`; nada se borra). El
+  trabajador en proceso solo en `dev`; el estable es la CLI `s3:evaluacion`. Ni keys, ni nombres de archivo, ni cédulas en logs.
 
 ## Validación del certificado de EPS (programa por fases, 0–6)
 
@@ -128,7 +136,7 @@ debe exigir tocar lógica de negocio.
 
 ```bash
 npm run lint                  # API y web: 0 advertencias
-npm test                      # API: 147 suites, 3.774 pruebas (en equipos con poca RAM: npm run test --workspace=@sipra/api -- --maxWorkers=2)
+npm test                      # API: 151 suites, 3.852 pruebas (en equipos con poca RAM: npm run test --workspace=@sipra/api -- --maxWorkers=2)
 npm run test:web              # frontend (node --test + esbuild) y typecheck de sus pruebas
 npm run test:aislamiento      # condición de despliegue
 npm run build                 # API y web

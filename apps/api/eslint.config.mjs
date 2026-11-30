@@ -43,7 +43,7 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['@nestjs/*', 'typeorm', '@google-cloud/*', 'fastify', 'pg'],
+              group: ['@nestjs/*', 'typeorm', '@google-cloud/*', '@aws-sdk/*', 'fastify', 'pg'],
               message:
                 'El dominio no depende de infraestructura ni de framework. Defina un puerto en ' +
                 'domain/ports e impleméntelo en infrastructure/adapters.',
@@ -65,7 +65,7 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['typeorm', '@google-cloud/*', 'pg', '**/infrastructure/persistence/**'],
+              group: ['typeorm', '@google-cloud/*', '@aws-sdk/*', 'pg', '**/infrastructure/persistence/**'],
               message:
                 'La capa de aplicación orquesta casos de uso; la persistencia concreta vive en ' +
                 'infrastructure y se inyecta por puerto.',
