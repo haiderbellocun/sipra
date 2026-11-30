@@ -72,6 +72,15 @@ describe('Contingencia S3 · configuración', () => {
     expect(a).toEqual({ habilitada: true, region: 'us-east-1', bucket: 'new-docs-practicas', prefijo: 'docs/', maxObjetoBytes: 20 * 1024 * 1024, maxKeys: 1000 });
   });
 
+  it('habilitada solo en dev: qa, pre y prod no arrancan con AWS_S3_CONTINGENCIA_ENABLED=true; apagada sí', () => {
+    const NUBE = { AUTH_MODO: 'oidc', OIDC_CLIENT_ID: 'cliente', OIDC_CLIENT_SECRET: 'secreto', OIDC_REDIRECT_URI: 'https://sipra.ejemplo/ingreso/callback', AUTH_ABIERTO_CONFIRMADO: 'false', METRICAS_HABILITADAS: 'false' };
+    expect(() => validarEntorno({ ...BASE, ...NUBE, ...S3_OK, SIPRA_AMBIENTE: 'qa' })).toThrow(/AWS_S3_CONTINGENCIA_ENABLED=true está prohibido en el ambiente "qa"/);
+    for (const amb of ['pre', 'prod']) {
+      expect(() => validarEntorno({ ...BASE, ...NUBE, ...S3_OK, SIPRA_AMBIENTE: amb })).toThrow(new RegExp(`AWS_S3_CONTINGENCIA_ENABLED=true está prohibido en el ambiente "${amb}"`));
+    }
+    expect(validarEntorno({ ...BASE, ...NUBE, SIPRA_AMBIENTE: 'qa', AWS_S3_CONTINGENCIA_ENABLED: 'false' }).AWS_S3_CONTINGENCIA_ENABLED).toBe(false);
+  });
+
   it('habilitada sin región, sin bucket, con otro bucket o con un prefijo peligroso → no arranca', () => {
     expect(() => validarEntorno({ ...BASE, ...S3_OK, AWS_S3_REGION: undefined })).toThrow(/AWS_S3_REGION/);
     expect(() => validarEntorno({ ...BASE, ...S3_OK, AWS_S3_NEW_BUCKET: undefined })).toThrow(/AWS_S3_NEW_BUCKET/);

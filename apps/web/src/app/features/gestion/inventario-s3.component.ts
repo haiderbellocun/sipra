@@ -280,7 +280,7 @@ const CONFIRMACION = 'EVALUAR TODO';
                   <tr class="fila" [class.sel]="docSel()?.id === x.id" tabindex="0" (click)="verReglas(x)" (keydown.enter)="verReglas(x)">
                     <td>{{ x.nombre }}@if (x.noObservado) { <span class="etiqueta etiqueta--aviso">no observado</span> }</td>
                     <td>{{ tipo(x.tipoDocumental) }}<br /><span class="nota">{{ metodoClas(x.clasificacionMetodo) }} · {{ x.clasificacionConfianza }}</span></td>
-                    <td class="nw">{{ rotuloProceso[x.estadoProceso] ?? x.estadoProceso }}{{ x.errorCodigo ? ' · ' + x.errorCodigo : '' }}</td>
+                    <td class="nw">{{ rotuloProceso[x.estadoProceso] }}{{ x.errorCodigo ? ' · ' + x.errorCodigo : '' }}</td>
                     <td class="nw">{{ x.lecturaMetodo ?? '—' }}{{ x.lecturaCalidad ? ' · ' + x.lecturaCalidad : '' }}</td>
                     <td class="nw"><span [class]="'etiqueta etiqueta--' + tonoVal(x.validacionEstado)">{{ rotuloValidacion[x.validacionEstado] }}</span></td>
                     <td class="num">{{ x.reglasCumplidas }} / {{ x.reglasIncumplidas }} / {{ x.reglasRevision }}</td>

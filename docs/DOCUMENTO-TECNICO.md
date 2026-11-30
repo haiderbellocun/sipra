@@ -2283,6 +2283,8 @@ renueva en cada paso.
   la reanuda solo, con espera creciente (1, 2, 4 y 8 minutos, hasta 10).
 - Pausar y cancelar se aplican entre lotes, y nada se borra.
 - Si se reinicia el PC: `npm run s3:evaluacion -- trabajar` continúa desde el último punto de control.
+- Para la nube existe el trabajador compilado `dist/trabajador-evaluacion-s3.js` (§7.40): mismo trabajo, apto para un
+  Cloud Run Job. Está preparado y probado localmente, pero aún no está desplegado.
 - «Reintentar errores» reencola solo los documentos fallidos y, si hace falta, reabre la ejecución.
 - Hay idempotencia por key; un documento ya evaluado con el mismo ETag no se vuelve a leer.
 
@@ -2396,6 +2398,97 @@ evidencia por ID. Las reglas que dejan de aplicar se marcan no vigentes; nada se
 (validados / total). Métricas de validación. Por documento: estado de procesamiento, método de lectura, estado de
 validación y reglas ✓/✗/?. Al seleccionar un documento se ven sus reglas, con resultado, motivo legible y fecha de
 referencia.
+
+### 7.40 Evaluación documental S3 · trabajador compilado para Cloud Run Job
+
+**Estado: soporte para Cloud Run Job preparado y probado localmente; pendiente de migración de datos y despliegue.**
+Hoy la ejecución sigue en el PC con la CLI local (§7.38). Nada de esto está desplegado.
+
+**Por qué.** La evaluación dura días y no debe depender de un computador. La CLI local
+(`herramientas/evaluacion-s3.ts`) no puede correr en la imagen:
+- no se compila a `dist`;
+- usa `ts-node`, que no es dependencia de producción;
+- lee `.env` del disco;
+- solo acepta una base local;
+- fuerza `AWS_PROFILE`, y con un perfil declarado el SDK v3 ignora las llaves del entorno.
+
+**Punto de entrada.** `apps/api/src/trabajador-evaluacion-s3.ts` → `dist/trabajador-evaluacion-s3.js`. Es el **mismo
+trabajo** que la CLI: mismo caso de uso, adaptadores y trabajador con arriendo. Conserva intactos los puntos de control,
+la recuperación y la idempotencia, porque todo el estado vive en `contingencia_s3`.
+
+```
+node --max-old-space-size=3072 dist/trabajador-evaluacion-s3.js trabajar
+node dist/trabajador-evaluacion-s3.js reanudar <id>     # primer arranque, tras migrar la ejecución pausada
+node dist/trabajador-evaluacion-s3.js estado | pausar <id>
+```
+
+**Reglas de entrada** (`infrastructure/contingencia-s3/entrada-trabajador-s3.ts`, puras y probadas):
+- solo `SIPRA_AMBIENTE=dev`;
+- solo `trabajar`, `estado`, `reanudar <id>` y `pausar <id>`:
+  - `completo` y `prueba` se rechazan porque crearían una ejecución o repetirían el descubrimiento;
+  - `cancelar`, `reintentar` y `validar` quedan en la CLI local;
+- configuración solo desde el entorno. `opcionesDataSource()` admite `DB_SOCKET_PATH` y carga un `.env` solo si
+  existe; la imagen no lo trae;
+- una base que no sea local (socket de Cloud SQL u otro host) exige `CONTINGENCIA_S3_BASE_REMOTA_CONFIRMADA=true`;
+- para trabajar exige:
+  - `AWS_S3_CONTINGENCIA_ENABLED=true`;
+  - `CONTINGENCIA_S3_CLAVE_PII` de 32 bytes, que debe ser **la misma** clave de la base migrada;
+  - credenciales no ambiguas: `AWS_PROFILE` junto con `AWS_ACCESS_KEY_ID` o `AWS_SECRET_ACCESS_KEY` no arranca;
+- bucket `new-docs-practicas` y prefijo `docs/` fijos;
+- **sin `s3:ListBucket`.** No continúa una ejecución cuyo inventario no terminó (`listado_terminado=false`), porque
+  exigiría ListObjectsV2. Con el inventario terminado, solo usa GetObject. El usuario IAM de la nube tendrá únicamente
+  `s3:GetObject` sobre `new-docs-practicas/docs/*`;
+- los mensajes nombran variables, nunca valores. El contenido de S3 vive solo en memoria y nada se escribe a disco.
+
+**Protección por ambiente.** `configuracion.ts` rechaza `AWS_S3_CONTINGENCIA_ENABLED=true` fuera de `dev`. En la nube, la
+API corre con `AWS_S3_CONTINGENCIA_ENABLED=false` y `CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO=false`. Así no puede iniciar
+evaluaciones ni procesar; pausar y reanudar desde la UI siguen funcionando, porque solo cambian marcas en la base. El
+procesamiento vive únicamente en el Job.
+
+**Job previsto (aún no creado):** `sipra-evaluacion-s3-dev`, con la imagen de la API.
+
+| Parámetro | Valor |
+|---|---|
+| Tareas / paralelismo | 1 / 1 |
+| Recursos | 4 vCPU, 4 GiB |
+| `--task-timeout` | 24 h |
+| `--max-retries` | 5 |
+| Conexión | Conector de Cloud SQL |
+| Base | Usuario `sipra_app` |
+| Secretos | `DB_PASSWORD`, `CONTINGENCIA_S3_CLAVE_PII`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (usuario IAM dedicado, solo lectura) |
+| Variables | `SIPRA_AMBIENTE=dev`, `AWS_S3_CONTINGENCIA_ENABLED=true`, `CONTINGENCIA_S3_BASE_REMOTA_CONFIRMADA=true`, `AWS_S3_REGION=us-east-1`, `DOTENV_CONFIG_QUIET=true` y concurrencias |
+| `AWS_PROFILE` | Sin definir |
+| IA | Ni OpenAI, ni Anthropic, ni rescate, ni decisión automática |
+
+Un timeout, un reintento o una caída retoman desde PostgreSQL. Lo que estaba «leyendo» vuelve a la cola al tomar el
+arriendo, y los terminales nunca se repiten.
+
+**Docker.** `.dockerignore` en la raíz. Las imágenes se construyen con el monorepo como contexto, y este queda reducido a
+`package*.json`, `apps/api` y `apps/web` (unos 600 archivos y 6 MB). Fuera quedan:
+- `.env*`, `.aws`, llaves y credenciales;
+- `**/.almacen*` (unos 25 GB de documentos de rendimiento) y `contingencia_s3/`;
+- `pilot-data`, `performance` y `graphify-out`;
+- volcados, bases temporales, registros y capturas de prueba;
+- `node_modules` y `dist`.
+
+La etapa final de la imagen de la API solo copia `dist`, `node_modules` y `package.json`.
+
+**Pruebas locales hechas:**
+- `test/trabajador-evaluacion-s3.spec.ts` y la regla nueva en `contingencia-s3.spec.ts`;
+- el punto de entrada compilado contra un PostgreSQL **desechable**:
+  - roles reales: `sipra_migrator` migra con `dist/migrar.js` y `sipra_app` ejecuta;
+  - sin variables AWS y sin `AWS_PROFILE`;
+  - una ejecución **sintética** pausada se reanudó, recorrió las etapas, se completó, liberó el arriendo y salió con
+    código 0, sin ninguna llamada a S3;
+  - `completo`, otro ambiente y una ejecución con inventario sin terminar fueron rechazados;
+- el contexto de Docker se simuló con las reglas de `.dockerignore`: ninguna ruta sensible.
+
+**Pendiente (no hecho):**
+- construir la imagen con Docker Desktop y probar dentro del contenedor la carga de `@napi-rs/canvas` para Alpine
+  (musl), Tesseract y el SDK de S3, y el comando `estado`. Se pospuso porque el PC no tenía memoria libre para Docker
+  sin afectar la evaluación en curso;
+- migrar el estado local a Cloud SQL (`contingencia_s3` más `historico.serving_*`);
+- crear los secretos y el Job, y hacer el traspaso PC → nube.
 
 ---
 
@@ -2939,6 +3032,41 @@ verde no hay despliegue.**
 
 Las migraciones corren como Cloud Run Job antes del despliegue, usando el
 conector de Cloud SQL y los secretos, sin abrir la base a la red.
+
+#### 10.4.1 Despliegue local sin Cloud Build (`infra/gcp/desplegar-local.cmd`)
+
+**Estado: guion preparado y no ejecutado.** Es el procedimiento real mientras la cuenta institucional no pueda usar
+Cloud Build ni administrar el IAM del proyecto (patrón ProySocial): Windows + Docker Desktop → `docker build` →
+Artifact Registry → `docker push` → Cloud Run.
+
+Se usa en `dev`, en el proyecto `it-fab-contenido-edu-3` (`us-east1`), sobre la instancia compartida
+`proysocial-piloto-sql`: base `sipra`, `sipra_migrator` para migrar y `sipra_app` para ejecutar. Todos los valores son
+parametrizables por variable de entorno.
+
+**Una etapa por invocación**, sin cadena automática. Las etapas que cambian la nube piden escribir `SI`, y la reanudación
+pide escribir el id de la ejecución.
+
+| Etapa | Qué hace |
+|---|---|
+| `verificar` | Git limpio, Docker, sesión de gcloud, registro, instancia y existencia de los secretos (nunca su valor) |
+| `construir` | `docker build` de API y web con la etiqueta = commit, más una prueba de humo de la imagen sin red |
+| `publicar` | `docker push` |
+| `migraciones` | Job `sipra-migraciones-dev` con `sipra_migrator` y solo su secreto (despliega y ejecuta) |
+| `evaluacion-s3` | Despliega, **sin ejecutar**, el Job `sipra-evaluacion-s3-dev` (§7.40) |
+| `evaluacion-s3-estado`, `-reanudar <id>`, `-trabajar` | Ejecutan ese Job |
+| `api` | `sipra-api-dev` |
+| `web` | `sipra-web-dev` |
+| `comprobar` | Salud y ejecuciones (solo lectura) |
+
+Detalle de la etapa `api`:
+- contingencia S3 apagada (`AWS_S3_CONTINGENCIA_ENABLED=false`, `CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO=false`), sin
+  secretos AWS, `IA_DRIVER=simulado`, sin rescate IA ni decisión automática;
+- `AUTH_MODO` sin valor por defecto. Con `oidc` el servicio es público y la autenticación la hace la aplicación. Con
+  `abierto` (solo dev) queda **privado**.
+
+**Nunca:** Cloud Build, `permisos.sh`, IAM del proyecto, crear, regenerar o leer secretos, contraseñas en argumentos,
+crear evaluaciones S3 ni listar S3. La imagen se identifica por el commit, y el guion se niega a construir con cambios
+sin confirmar.
 
 ### 10.5 Cuenta de servicio
 
@@ -4304,6 +4432,37 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.63.1 — 30 de noviembre de 2026
+
+- `infra/gcp/desplegar-local.cmd` (§10.4.1): despliegue local sin Cloud Build, por etapas y con confirmación. Preparado,
+  no ejecutado.
+- `verificar:secretos`: nueva excepción por **valor exacto y archivo** (`SINTETICOS_PERMITIDOS`), más estrecha que
+  `PERMITIDOS`, para la llave ficticia de `config-ia-rescate.spec.ts`. Los patrones no cambian y el archivo se sigue
+  escaneando completo. El escáner queda en verde.
+- Web: se quita el `??` innecesario de la tabla de documentos de la Evaluación S3 (NG8102). `ROTULO_PROCESO` cubre los
+  11 estados de proceso del backend.
+
+### 0.63.0 — 30 de noviembre de 2026
+
+**Evaluación documental S3 · trabajador compilado para Cloud Run Job** (detalle en §7.40). Está preparado y probado
+localmente, pendiente de migración y despliegue; la ejecución sigue en el PC.
+
+- Nuevo `apps/api/src/trabajador-evaluacion-s3.ts`, que compila a `dist/trabajador-evaluacion-s3.js`. Es el mismo trabajo
+  que la CLI local:
+  - configuración solo desde el entorno y conexión por `opcionesDataSource()`, con `DB_SOCKET_PATH`;
+  - una base remota exige `CONTINGENCIA_S3_BASE_REMOTA_CONFIRMADA=true`;
+  - no fuerza `AWS_PROFILE`;
+  - solo `trabajar`, `estado`, `reanudar` y `pausar`;
+  - no continúa ejecuciones sin inventario terminado, así que no necesita `s3:ListBucket`.
+- Reglas de entrada puras en `infrastructure/contingencia-s3/entrada-trabajador-s3.ts`.
+- `configuracion.ts`: `AWS_S3_CONTINGENCIA_ENABLED=true` fuera de `dev` impide el arranque.
+- `.dockerignore` en la raíz: el contexto de construcción pasa de decenas de GB a unos 6 MB, sin `.env`, credenciales,
+  `.almacen`, `contingencia_s3`, volcados ni registros.
+- Pruebas: API 152 suites y 3.866 pruebas. Además, prueba de punta a punta del trabajador compilado contra un PostgreSQL
+  desechable, con `sipra_migrator` y `sipra_app` y una ejecución sintética sin S3.
+- Pendiente: la prueba de la imagen en Docker (no había memoria libre con la evaluación corriendo), la migración del
+  estado a Cloud SQL y la creación del Job.
 
 ### 0.62.0 — 29 de noviembre de 2026
 

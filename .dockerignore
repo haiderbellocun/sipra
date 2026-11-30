@@ -1,0 +1,98 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# SIPRA PRÁCTICAS — contexto de construcción de Docker (build local en Windows)
+#
+# Las dos imágenes se construyen con la RAÍZ del monorepo como contexto:
+#   docker build -f apps/api/Dockerfile .
+#   docker build -f apps/web/Dockerfile .
+# y solo necesitan: package.json, package-lock.json, apps/api/** y apps/web/**
+# (incluido apps/web/nginx.conf). Todo lo demás se excluye: tamaño (solo
+# apps/api/.almacen-performance pesa ~25 GB), dependencias de Windows y, sobre
+# todo, datos y credenciales que jamás deben entrar a una capa de imagen.
+# ═══════════════════════════════════════════════════════════════════════════
+
+# ── Control de versiones y dependencias (la imagen las reinstala con npm ci) ──
+.git
+.gitignore
+.gcloudignore
+node_modules
+**/node_modules
+
+# ── Artefactos de compilación y cachés (se regeneran dentro de la imagen) ──
+dist
+**/dist
+.angular
+**/.angular
+coverage
+**/coverage
+out-tsc
+**/out-tsc
+*.tsbuildinfo
+**/*.tsbuildinfo
+.nx
+.impeccable
+**/.impeccable
+
+# ── Variables de entorno y secretos: NUNCA en el contexto ──
+.env
+.env.*
+**/.env
+**/.env.*
+.aws
+**/.aws
+*.pem
+**/*.pem
+*.key
+**/*.key
+*.p12
+**/*.p12
+*.pfx
+**/*.pfx
+service-account*.json
+**/service-account*.json
+credenciales*.json
+**/credenciales*.json
+gcp-*-key.json
+**/gcp-*-key.json
+infra/docker/metricas.token
+
+# ── Documentos y datos: almacenamiento local, corpus, contingencia S3 ──
+**/.almacen*
+contingencia_s3
+**/contingencia_s3
+pilot-data
+performance
+graphify-out
+
+# ── Bases temporales y volcados ──
+*.dump
+**/*.dump
+*.sqlite
+**/*.sqlite
+*.sqlite3
+**/*.sqlite3
+pgdata*
+**/pgdata*
+
+# ── Registros (incluidos los rotados) ──
+*.log
+**/*.log
+*.log.*
+**/*.log.*
+logs
+**/logs
+
+# ── Pruebas de navegador y sus capturas ──
+playwright-report
+**/playwright-report
+test-results
+**/test-results
+.playwright-mcp
+**/.playwright-mcp
+
+# ── Lo que la construcción no compila (pruebas, herramientas, documentación, infraestructura) ──
+apps/api/test
+apps/api/herramientas
+apps/web/pruebas
+docs
+infra
+*.md

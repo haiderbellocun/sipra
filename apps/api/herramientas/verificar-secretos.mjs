@@ -61,6 +61,16 @@ const ENV_SENSIBLE = /(^|\/)\.env(\.(?!example$|sample$|plantilla$|template$)[A-
  */
 const PERMITIDOS = new Set([relative(RAIZ, ESTE).split(sep).join('/')]);
 
+/**
+ * Excepciones por VALOR EXACTO y archivo, más estrechas que `PERMITIDOS`: el archivo se sigue escaneando completo y solo
+ * se omite ese literal sintético en ese archivo. Cualquier otro valor del archivo, o este valor en otro archivo, falla.
+ *  - config-ia-rescate.spec.ts: llave ficticia de 36 caracteres. Debe superar el largo mínimo del patrón para probar la
+ *    validación de configuración del rescate IA; no es una credencial (ni tiene la forma de una real).
+ */
+const SINTETICOS_PERMITIDOS = new Map([
+  ['apps/api/test/config-ia-rescate.spec.ts', new Set(['sk-ficticia-solo-para-pruebas-123456'])],
+]);
+
 function archivosDeGit() {
   try {
     const salida = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: RAIZ, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
@@ -103,10 +113,14 @@ for (const archivo of lista) {
   }
   if (contenido.includes(0)) continue; // binario
   const lineas = contenido.toString('utf8').split(/\r?\n/);
+  const sinteticos = SINTETICOS_PERMITIDOS.get(archivo);
   lineas.forEach((texto, i) => {
     for (const { tipo, re } of PATRONES) {
       re.lastIndex = 0;
-      for (const m of texto.matchAll(re)) hallazgos.push({ archivo, linea: i + 1, tipo, muestra: enmascarar(m[0]) });
+      for (const m of texto.matchAll(re)) {
+        if (sinteticos?.has(m[0])) continue;
+        hallazgos.push({ archivo, linea: i + 1, tipo, muestra: enmascarar(m[0]) });
+      }
     }
   });
 }
@@ -118,5 +132,5 @@ if (hallazgos.length === 0) {
 }
 console.error(`\nFALLO: ${hallazgos.length} posible(s) secreto(s). Valores enmascarados; revise cada archivo:`);
 for (const h of hallazgos) console.error(`  ${h.archivo}:${h.linea}  ${h.tipo}${h.muestra ? `  [${h.muestra}]` : ''}`);
-console.error('\nSi es real: retírelo, rótelo en el proveedor y llévelo a Secret Manager. Si es sintético a propósito, documente la excepción en PERMITIDOS.');
+console.error('\nSi es real: retírelo, rótelo en el proveedor y llévelo a Secret Manager. Si es sintético a propósito, documente la excepción en SINTETICOS_PERMITIDOS (valor exacto) o, solo si el archivo entero lo exige, en PERMITIDOS.');
 process.exit(1);

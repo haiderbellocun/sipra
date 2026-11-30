@@ -552,6 +552,14 @@ function aplicarReglasDeAmbiente(config: VariablesEntorno): void {
     errores.push('OPENAI_URL_BASE debe ser una URL https (http solo hacia localhost)');
   }
 
+  // Contingencia S3 (§7.37–7.40): SOLO en dev. Negación de `dev` (no una lista): un ambiente nuevo nace bloqueado. En la
+  // nube, la API corre con la contingencia apagada y el procesamiento vive únicamente en el Cloud Run Job de dev.
+  if (config.AWS_S3_CONTINGENCIA_ENABLED && config.SIPRA_AMBIENTE !== Ambiente.DEV) {
+    errores.push(
+      `AWS_S3_CONTINGENCIA_ENABLED=true está prohibido en el ambiente "${config.SIPRA_AMBIENTE}": ` +
+        'la contingencia documental S3 solo puede encenderse en dev',
+    );
+  }
   if (config.AWS_S3_CONTINGENCIA_ENABLED) {
     if (!/^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(config.AWS_S3_REGION ?? '')) {
       errores.push('AWS_S3_CONTINGENCIA_ENABLED=true exige AWS_S3_REGION válida (p. ej. us-east-1)');

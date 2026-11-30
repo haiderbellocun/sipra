@@ -55,14 +55,18 @@ Estas no son convenciones: si se rompen, el lint o la base fallan.
   relajar esa comprobación ni declarar un catálogo `completo` sin el archivo
   oficial: el ingestor lo verifica y falla.
 - **La cola en proceso está prohibida** en `pre` y `prod`; allí va Cloud Tasks.
-- **Evaluación documental S3 (§7.37–7.38): S3 solo lectura.** Únicamente ListObjectsV2, HeadObject y GetObject sobre
+- **Evaluación documental S3 (§7.37–7.40): S3 solo lectura y solo en `dev`.** `AWS_S3_CONTINGENCIA_ENABLED=true` fuera de
+  `dev` impide el arranque. Únicamente ListObjectsV2, HeadObject y GetObject sobre
   `new-docs-practicas/docs/` (el prefijo se valida también en aplicación; `@aws-sdk/*` prohibido en dominio y aplicación).
-  Credenciales por la cadena estándar del SDK (perfil local de solo lectura o rol IAM), nunca en código ni `.env.example`.
+  Credenciales por la cadena estándar del SDK (perfil local de solo lectura; en la nube, llaves de un usuario IAM dedicado
+  desde Secret Manager, solo `s3:GetObject`), nunca en código, imagen ni `.env.example`.
   Carpeta = MD5(`source_record_id`): una carpeta es una práctica. Lectura de contenido 100 % LOCAL (pdf.js, Tesseract,
   DOCX/XLSX/PPTX); jamás IA externa. No se guarda el texto: solo datos estructurados; la cédula y el nombre van CIFRADOS
   (AES-256-GCM, `CONTINGENCIA_S3_CLAVE_PII`, Secret Manager fuera de dev) con HMAC para buscar, y en la UI enmascarados
   salvo la consulta auditada. Todo vive aislado en `contingencia_s3` (sin DELETE para `sipra_app`; nada se borra). El
-  trabajador en proceso solo en `dev`; el estable es la CLI `s3:evaluacion`. Ni keys, ni nombres de archivo, ni cédulas en logs.
+  trabajador en proceso solo en `dev`; el estable es la CLI `s3:evaluacion` (PC). Para la nube existe
+  `dist/trabajador-evaluacion-s3.js` (Cloud Run Job, §7.40): solo `trabajar`/`estado`/`reanudar`/`pausar`, nunca crea
+  ejecuciones ni lista S3. Está preparado y probado en local, sin desplegar. Ni keys, ni nombres de archivo, ni cédulas en logs.
 
 ## Validación del certificado de EPS (programa por fases, 0–6)
 
@@ -130,13 +134,16 @@ debe exigir tocar lógica de negocio.
 
 **La escritura en Git la hace el propietario del repositorio.** Un asistente no ejecuta `git add`,
 `commit`, `push`, `merge`, `rebase`, `tag` ni `reset --hard`, ni crea o borra ramas: solo lee
-(`status`, `diff`, `log`, `branch`). El despliegue es **manual** (`bash infra/gcp/desplegar.sh`); el repositorio no tiene GitHub Actions.
+(`status`, `diff`, `log`, `branch`). El despliegue es **manual**. En `dev` sobre `it-fab-contenido-edu-3`, sin Cloud Build, el guion previsto es
+`infra\gcp\desplegar-local.cmd` (§10.4.1: una etapa por invocación, sin tocar IAM ni secretos; preparado, aún no
+ejecutado). `bash infra/gcp/desplegar.sh` corresponde al diseño original con Cloud Build. El repositorio no tiene
+GitHub Actions.
 
 ## Antes de dar algo por terminado
 
 ```bash
 npm run lint                  # API y web: 0 advertencias
-npm test                      # API: 151 suites, 3.852 pruebas (en equipos con poca RAM: npm run test --workspace=@sipra/api -- --maxWorkers=2)
+npm test                      # API: 152 suites, 3.866 pruebas (en equipos con poca RAM: npm run test --workspace=@sipra/api -- --maxWorkers=2)
 npm run test:web              # frontend (node --test + esbuild) y typecheck de sus pruebas
 npm run test:aislamiento      # condición de despliegue
 npm run build                 # API y web
