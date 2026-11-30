@@ -4433,6 +4433,22 @@ con una prueba; lo que el manual no dice, no se inventa.
 
 ## 21. Bitácora de cambios
 
+### 0.63.2 — 30 de noviembre de 2026
+
+- `apps/api/Dockerfile`: se elimina `COPY /repo/apps/api/node_modules`.
+  - Con npm workspaces y el `package-lock.json` actual, todas las dependencias de la API quedan en `/repo/node_modules`;
+    el lock no tiene ninguna entrada bajo `apps/api/node_modules`.
+  - La línea solo funcionaba porque, sin `.dockerignore`, el contexto arrastraba el `apps/api/node_modules` de la
+    instalación local de Windows.
+- Probado en local (sin red ni secretos):
+  - build correcto;
+  - carga del SDK de S3, `@napi-rs/canvas` (binario musl, dibuja) y Tesseract con el modelo `spa` local;
+  - presentes `dist/main.js`, `dist/migrar.js` y `dist/trabajador-evaluacion-s3.js`;
+  - el trabajador compilado rechaza `completo` y un ambiente distinto de dev;
+  - la imagen solo trae `dist`, `node_modules` y `package.json`, corre como usuario `sipra` y no contiene `.env`,
+    llaves ni datos.
+  - Tamaño: unos 841 MB.
+
 ### 0.63.1 — 30 de noviembre de 2026
 
 - `infra/gcp/desplegar-local.cmd` (§10.4.1): despliegue local sin Cloud Build, por etapas y con confirmación. Preparado,

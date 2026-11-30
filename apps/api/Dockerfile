@@ -29,8 +29,10 @@ WORKDIR /app
 # Usuario sin privilegios: nada corre como root.
 RUN addgroup -S sipra && adduser -S sipra -G sipra
 
+# Con npm workspaces y este package-lock.json, TODAS las dependencias de producción de la API quedan en
+# /repo/node_modules (el lock no tiene ninguna entrada bajo apps/api/node_modules), incluidas las nativas para
+# Alpine (@napi-rs/canvas-linux-x64-musl) y los datos del OCR (@tesseract.js-data/spa).
 COPY --from=constructor --chown=sipra:sipra /repo/node_modules ./node_modules
-COPY --from=constructor --chown=sipra:sipra /repo/apps/api/node_modules ./apps/api/node_modules
 COPY --from=constructor --chown=sipra:sipra /repo/apps/api/dist ./dist
 COPY --from=constructor --chown=sipra:sipra /repo/apps/api/package.json ./package.json
 
