@@ -28,6 +28,29 @@ out-tsc/
 # Caché del hook de diseño (se regenera en cada edición; no es código)
 **/.impeccable/hook.cache.json
 
+# Contingencia S3 (§7.37–7.39): registros, scripts locales y cualquier descarga. Nunca se versionan.
+contingencia_s3/
+*.log.*
+
+# Credenciales y llaves (Google/AWS/TLS): siempre en Secret Manager o en el perfil local, nunca en el repo.
+.aws/
+*.pem
+*.p12
+*.pfx
+*.key
+service-account*.json
+credenciales*.json
+gcp-*-key.json
+
+# Bases temporales, volcados y capturas de pruebas de navegador
+*.dump
+*.sqlite
+*.sqlite3
+pgdata*/
+.playwright-mcp/
+playwright-report/
+test-results/
+
 # Corpus del piloto EPS: NUNCA se versionan documentos (ni siquiera anonimizados). Solo la plantilla del manifiesto.
 pilot-data/*
 !pilot-data/.gitkeep
