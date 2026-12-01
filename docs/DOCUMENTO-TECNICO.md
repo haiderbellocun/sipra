@@ -2553,6 +2553,15 @@ la carpeta (`decidirIdentidad`).
 **Logs.** Solo conteos, motivos, llamadas y costo. Nunca nombres de archivo, cédulas, nombres, valores recuperados ni
 texto.
 
+**Diagnóstico de un HTTP 400** (`codigoError400Ia`, dominio puro). `rescates_ia.error_codigo` toma un valor de un conjunto
+CERRADO, calculado solo con el estado HTTP, `error.code`, `error.param` y patrones acotados sobre el mensaje del proveedor:
+`IA_400_UNSUPPORTED_FILE`, `IA_400_INVALID_FILE` (PDF corrupto, cifrado o que el proveedor no pudo procesar),
+`IA_400_PARAM_DETAIL`, `IA_400_REASONING`, `IA_400_SCHEMA`, `IA_400_INPUT_FILE`, `IA_400_PARAM_<NOMBRE>` (último segmento
+de `error.param`, solo `[A-Z0-9_]`; si no, `OTRO`) o `IA_ERROR_400`. El mensaje solo se examina en memoria: nunca se
+guarda ni se registra. Los demás estados conservan `IA_ERROR_<estado>`. La salvaguarda del adaptador que reintenta sin
+`detail` reconoce ahora también `error.param` (`…content[n].detail`) y variantes del mensaje («unknown / unrecognized
+parameter … detail», incluida la ruta con puntos).
+
 **Configuración del trabajador** (fallo cerrado; los mensajes nombran variables, nunca valores):
 - `CONTINGENCIA_S3_RESCATE_IA_HABILITADO=true`;
 - `CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO=true`;
@@ -4543,6 +4552,15 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.64.1 — 1 de diciembre de 2026
+
+- Rescate S3 (§7.41): diagnóstico seguro de los HTTP 400 del proveedor. `error_codigo` distingue archivo no admitido,
+  archivo inválido, `detail`, razonamiento, esquema, parte `input_file` y parámetro (`IA_400_*`); `IA_ERROR_400` solo si
+  nada lo identifica. Nunca se persiste el mensaje del proveedor, PII, nombres de archivo ni claves S3. Sin cambio funcional
+  del rescate.
+- Adaptador OpenAI: la salvaguarda que reintenta sin `detail` reconoce `error.param` y más variantes del mensaje.
+- Verificación: `npm test` (API) 153 suites y 3.921 pruebas; `lint` y `tsc` en verde.
 
 ### 0.64.0 — 1 de diciembre de 2026
 

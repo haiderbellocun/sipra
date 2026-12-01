@@ -388,7 +388,8 @@ export class ExtraccionOpenAiAdapter implements ExtraccionIaPort, LecturaRescate
         ultimo = e;
         // Salvaguarda: si esta versión de la API no admite `detail` en el
         // archivo, se quita y se reintenta una sola vez. No cuenta como intento.
-        if (e.estadoHttp === 400 && !sinDetalle && /unknown parameter.*detail/i.test(e.message)) {
+        // Se reconoce por `error.param` (…content[n].detail) o por el mensaje.
+        if (e.estadoHttp === 400 && !sinDetalle && rechazaDetalle(e)) {
           sinDetalle = true;
           quitarDetalleDeArchivos(cuerpo);
           this.log.warn('OpenAI rechazó `detail` en el archivo; se reintenta sin ese parámetro');
@@ -624,6 +625,12 @@ export class ExtraccionOpenAiAdapter implements ExtraccionIaPort, LecturaRescate
 /** Ningún texto del proveedor viaja a banderas o logs con una llave dentro. */
 function sanear(texto: string): string {
   return texto.replace(/sk-[A-Za-z0-9_\-*…]{4,}/g, 'sk-***');
+}
+
+/** ¿El 400 rechaza el parámetro `detail` de un archivo? Por `error.param` o por un mensaje de parámetro desconocido. */
+function rechazaDetalle(e: ErrorProveedorIa): boolean {
+  if (e.parametro && /(^|\.)detail$/i.test(e.parametro.replace(/\[\d+\]/g, ''))) return true;
+  return /\b(unknown|unrecognized|unexpected|unsupported) (request )?(parameter|argument|field|property)\b[^\n]{0,80}\bdetail\b/i.test(e.message);
 }
 
 function quitarDetalleDeArchivos(cuerpo: Record<string, unknown>): void {

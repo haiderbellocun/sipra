@@ -947,3 +947,42 @@ describe('Adaptador OpenAI · tarifa de respaldo', () => {
     expect(resultado.costoUsd).toBeCloseTo(0.00107, 8);
   });
 });
+
+describe('Adaptador OpenAI · salvaguarda ante `detail` rechazado y 400 por archivo', () => {
+  it('basta `error.param` …content[0].detail (mensaje mudo) para reintentar UNA vez sin `detail`', async () => {
+    fetchSimulado
+      .mockResolvedValueOnce(respuestaHttp(400, { error: { message: 'Invalid value.', type: 'invalid_request_error', code: 'unknown_parameter', param: 'input[0].content[0].detail' } }))
+      .mockResolvedValueOnce(respuestaModelo(LECTURA_LIMPIA));
+
+    await adaptadorDePrueba().extraer(PDF, 'application/pdf', TipoDocumento.CERTIFICADO_EPS);
+
+    expect(fetchSimulado).toHaveBeenCalledTimes(2);
+    expect(cuerpoEnviado(0).cuerpo.input[0].content[0].detail).toBe('high');
+    expect(cuerpoEnviado(1).cuerpo.input[0].content[0].detail).toBeUndefined();
+  });
+
+  it('el mensaje clásico «Unknown parameter: …detail» también reintenta sin `detail`', async () => {
+    fetchSimulado
+      .mockResolvedValueOnce(respuestaHttp(400, { error: { message: "Unknown parameter: 'input[0].content[0].detail'.", type: 'invalid_request_error', code: 'unknown_parameter', param: null } }))
+      .mockResolvedValueOnce(respuestaModelo(LECTURA_LIMPIA));
+
+    await adaptadorDePrueba().extraer(PDF, 'application/pdf', TipoDocumento.CERTIFICADO_EPS);
+
+    expect(fetchSimulado).toHaveBeenCalledTimes(2);
+    expect(cuerpoEnviado(1).cuerpo.input[0].content[0].detail).toBeUndefined();
+  });
+
+  it('un 400 por archivo inválido NO se reintenta (ni sin detail ni con otro esfuerzo) y conserva param y código', async () => {
+    fetchSimulado.mockImplementation(() => Promise.resolve(respuestaHttp(400, {
+      error: { message: 'The file could not be processed.', type: 'invalid_request_error', code: 'invalid_file', param: 'input[0].content[0].file_data' },
+    })));
+
+    const error = await capturar(adaptadorDePrueba({ OPENAI_ESFUERZO: 'medium' }).extraer(PDF, 'application/pdf', TipoDocumento.CERTIFICADO_EPS));
+
+    expect(fetchSimulado).toHaveBeenCalledTimes(1);
+    expect(error.estadoHttp).toBe(400);
+    expect(error.transitorio).toBe(false);
+    expect(error.codigo).toBe('invalid_file');
+    expect(error.parametro).toBe('input[0].content[0].file_data');
+  });
+});

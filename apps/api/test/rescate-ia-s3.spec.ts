@@ -5,7 +5,7 @@ import { Logger } from '@nestjs/common';
 import { RescateIaS3UseCase, ConfiguracionRescateIaS3 } from '../src/application/use-cases/contingencia-s3/rescate-ia-s3.use-case';
 import { ErrorContingenciaS3 } from '../src/domain/contingencia-s3/clave-contingencia';
 import {
-  DocumentoParaRescate, camposFaltantesS3, decidirRescateS3, validarConRescate, valoresRescatadosS3,
+  DocumentoParaRescate, camposFaltantesS3, codigoError400Ia, decidirRescateS3, validarConRescate, valoresRescatadosS3,
 } from '../src/domain/contingencia-s3/rescate-ia-s3';
 import { ContextoValidacion } from '../src/domain/contingencia-s3/validacion-historica-s3';
 import { TipoDocumento } from '../src/domain/entities/documento.entity';
@@ -416,5 +416,75 @@ describe('Rescate S3 · trabajador compilado (`rescatar-ia <id>`)', () => {
     expect(uc).not.toMatch(/\.listar\(|crearEjecucion|tomarArriendo|\.guardar\(|registrarEvaluaciones|console\.|Logger/);
     const migracion = readFileSync(join(__dirname, '../src/infrastructure/persistence/postgres/migrations/1756000034000-EvaluacionS3RescateIa.ts'), 'utf8');
     expect(migracion).not.toMatch(/ALTER TABLE|DELETE FROM|UPDATE contingencia_s3|DROP TABLE (IF EXISTS )?contingencia_s3\.(objetos|ejecuciones|carpetas|validaciones)/);
+  });
+});
+
+describe('Rescate S3 · diagnóstico seguro de un HTTP 400 del proveedor', () => {
+  // Mensajes con la forma de los de OpenAI; los datos son SINTÉTICOS (cédula 1000000xxx, nombre inventado).
+  const casos: [string, Parameters<typeof codigoError400Ia>[0], string][] = [
+    ['param detail (unknown_parameter)', { estadoHttp: 400, codigo: 'unknown_parameter', parametro: 'input[0].content[0].detail', mensaje: "Unknown parameter: 'input[0].content[0].detail'." }, 'IA_400_PARAM_DETAIL'],
+    ['detail solo en el mensaje', { estadoHttp: 400, mensaje: 'Unrecognized request argument supplied: detail' }, 'IA_400_PARAM_DETAIL'],
+    ['detail en el mensaje clásico (ruta con puntos), sin param', { estadoHttp: 400, codigo: 'unknown_parameter', mensaje: "Unknown parameter: 'input[0].content[0].detail'." }, 'IA_400_PARAM_DETAIL'],
+    ['archivo inválido (mensaje)', { estadoHttp: 400, codigo: 'invalid_request_error', parametro: 'input[0].content[0].file_data', mensaje: 'The file could not be processed. Please make sure it is a valid PDF.' }, 'IA_400_INVALID_FILE'],
+    ['archivo inválido (código, mensaje mudo)', { estadoHttp: 400, codigo: 'invalid_file', mensaje: 'Invalid value.' }, 'IA_400_INVALID_FILE'],
+    ['PDF cifrado', { estadoHttp: 400, mensaje: 'The PDF is password-protected.' }, 'IA_400_INVALID_FILE'],
+    ['archivo no admitido (mensaje)', { estadoHttp: 400, mensaje: 'The file type you uploaded is not supported. Please try again with a pdf' }, 'IA_400_UNSUPPORTED_FILE'],
+    ['archivo no admitido (código)', { estadoHttp: 400, codigo: 'unsupported_file', mensaje: 'Invalid value.' }, 'IA_400_UNSUPPORTED_FILE'],
+    ['esquema', { estadoHttp: 400, codigo: 'invalid_json_schema', parametro: 'text.format.schema', mensaje: "Invalid schema for response_format 'rescate': …" }, 'IA_400_SCHEMA'],
+    ['razonamiento', { estadoHttp: 400, codigo: 'unsupported_value', parametro: 'reasoning.effort', mensaje: "Unsupported value: 'minimal' is not supported with this model." }, 'IA_400_REASONING'],
+    ['parte input_file sin más detalle', { estadoHttp: 400, codigo: 'invalid_value', parametro: 'input[0].content[0].filename', mensaje: 'Invalid value.' }, 'IA_400_INPUT_FILE'],
+    ['otro parámetro', { estadoHttp: 400, codigo: 'invalid_value', parametro: 'max_output_tokens', mensaje: 'Invalid value.' }, 'IA_400_PARAM_MAX_OUTPUT_TOKENS'],
+    ['parámetro con caracteres raros', { estadoHttp: 400, parametro: 'campo 1000000101', mensaje: 'Invalid value.' }, 'IA_400_PARAM_OTRO'],
+    ['desconocido', { estadoHttp: 400, mensaje: 'Bad Request' }, 'IA_ERROR_400'],
+    ['sin nada', { estadoHttp: 400 }, 'IA_ERROR_400'],
+  ];
+  it.each(casos)('%s', (_n, e, esperado) => {
+    const codigo = codigoError400Ia(e);
+    expect(codigo).toBe(esperado);
+    expect(codigo).toMatch(/^[A-Z0-9_]{1,60}$/); // cabe en varchar(60) y es de un conjunto cerrado
+  });
+
+  const MENSAJE_CON_PII = "OpenAI respondió 400: Could not parse file 'docs/0a1b2c/EPS PERSONA SINTETICA 1000000101.pdf': the PDF is corrupted";
+  const persistido = (repo: { rescates: Map<string, unknown> }) => JSON.stringify([...repo.rescates.values()]);
+
+  it('400 de archivo inválido: queda fallido con IA_400_INVALID_FILE y NINGÚN mensaje, nombre, clave ni PII persistido', async () => {
+    const { ia, uc, repo } = montar([{}]);
+    ia.fallarCon = Object.assign(new Error(MENSAJE_CON_PII), { estadoHttp: 400, codigo: 'invalid_request_error', parametro: 'input[0].content[0].file_data', transitorio: false });
+    const r = await uc.ejecutar('ej-1');
+    expect(r).toMatchObject({ llamadas: 1, fallidos: 1, detenidoPor: null });
+    const fila = repo.rescates.get('doc-000') as unknown as { estado: string; r: ResultadoRescateParaGuardar };
+    expect(fila.estado).toBe('fallido');
+    expect(fila.r).toMatchObject({ errorCodigo: 'IA_400_INVALID_FILE', transitorio: false, tokensEntrada: 0, costoUsd: 0 });
+    const volcado = persistido(repo);
+    for (const prohibido of ['1000000101', 'PERSONA', 'SINTETICA', 'corrupted', 'Could not', 'docs/', '.pdf', 'archivo-0', 'OpenAI respondió']) {
+      expect(volcado).not.toContain(prohibido);
+    }
+  });
+
+  it('400 con param detail / esquema / razonamiento / desconocido: cada uno con su código, la etapa continúa', async () => {
+    const errores = [
+      { parametro: 'input[0].content[0].detail', codigo: 'unknown_parameter', msg: "Unknown parameter: 'input[0].content[0].detail'." },
+      { parametro: 'text.format.schema', codigo: 'invalid_json_schema', msg: 'Invalid schema' },
+      { parametro: 'reasoning.effort', codigo: 'unsupported_value', msg: 'Unsupported value' },
+      { parametro: null, codigo: null, msg: 'Bad Request' },
+    ];
+    const { ia, uc, repo } = montar([{}, {}, {}, {}], { concurrencia: 1 });
+    let i = 0;
+    ia.rescatar = async () => {
+      const e = errores[i++];
+      throw Object.assign(new Error(`OpenAI respondió 400: ${e.msg} PERSONA SINTETICA 1000000101`), { estadoHttp: 400, codigo: e.codigo, parametro: e.parametro, transitorio: false });
+    };
+    const r = await uc.ejecutar('ej-1');
+    expect(r).toMatchObject({ llamadas: 4, fallidos: 4, detenidoPor: null });
+    const codigos = [...repo.rescates.values()].map((f) => (f as unknown as { r: ResultadoRescateParaGuardar }).r.errorCodigo).sort();
+    expect(codigos).toEqual(['IA_400_PARAM_DETAIL', 'IA_400_REASONING', 'IA_400_SCHEMA', 'IA_ERROR_400']);
+    expect(persistido(repo)).not.toMatch(/1000000101|PERSONA|OpenAI respondió/);
+  });
+
+  it('un error que no es 400 conserva su código de siempre (IA_ERROR_<estado>)', async () => {
+    const { ia, uc, repo } = montar([{}]);
+    ia.fallarCon = Object.assign(new Error('fallo del proveedor'), { estadoHttp: 500, transitorio: false });
+    await uc.ejecutar('ej-1');
+    expect((repo.rescates.get('doc-000') as unknown as { r: ResultadoRescateParaGuardar }).r.errorCodigo).toBe('IA_ERROR_500');
   });
 });

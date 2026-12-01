@@ -233,3 +233,54 @@ export function validarConRescate(doc: DocumentoParaValidar & { rescate?: Rescat
   const estado = conRescate.estado === 'cumple' || conRescate.estado === 'no_cumple' ? 'requiere_revision' : conRescate.estado;
   return { estado, reglas: [...conRescate.reglas, marca] };
 }
+
+/** Rasgos técnicos de un error HTTP del proveedor. El mensaje solo se lee en memoria: jamás se persiste ni se registra. */
+export interface ErrorHttpProveedorIa {
+  estadoHttp: number | null | undefined;
+  /** `error.code` (o `error.type`) del proveedor. */
+  codigo?: string | null;
+  /** `error.param` del proveedor, p. ej. `input[0].content[0].detail`. */
+  parametro?: string | null;
+  mensaje?: string | null;
+}
+
+const ARCHIVO_NO_ADMITIDO_CODIGO = /unsupported_file|unsupported_mime|invalid_file_type|unsupported_media/i;
+const ARCHIVO_NO_ADMITIDO_MENSAJE =
+  /\b(file|mime|media)[ _-]?type\b[^.]{0,60}\bnot (supported|allowed|accepted)|\bunsupported (file|mime|media)|\bnot a supported (file|format)/i;
+const ARCHIVO_INVALIDO_CODIGO = /invalid_file|invalid_pdf|file_parse|file_processing|corrupt|malformed|invalid_base64|file_too_large/i;
+const ARCHIVO_INVALIDO_MENSAJE = new RegExp([
+  String.raw`\b(could not|couldn't|unable to|failed to|cannot|can't|error while)\s+(be\s+)?(pars|process|read|open|decod|extract|load)\w*[^.]{0,40}\b(file|pdf|document)`,
+  String.raw`\b(file|pdf|document)\b[^.]{0,40}\b(could not|couldn't|cannot|can't) be (parsed|processed|read|opened|decoded)`,
+  String.raw`\binvalid (file|pdf|base64)`,
+  String.raw`\b(corrupt(ed)?|malformed|damaged|encrypted|password[- ]protected)\b`,
+].join('|'), 'i');
+const DETALLE_MENSAJE = /\b(unknown|unrecognized|unexpected|unsupported) (request )?(parameter|argument|field|property)\b[^\n]{0,80}\bdetail\b/i;
+const ESQUEMA_MENSAJE = /json[_ ]?schema|text\.format|response_format|\bschema\b/i;
+const ARCHIVO_ENTRADA = /\b(input_file|file_data|file_id|file_url|filename)\b/i;
+
+/** Último segmento del parámetro, sin índices: `input[0].content[0].detail` → `DETAIL`. Solo [A-Z0-9_]; si no, `OTRO`. */
+function parametroNormalizado(parametro: string): string {
+  const ultimo = parametro.replace(/\[\d+\]/g, '').split('.').filter(Boolean).pop() ?? '';
+  return /^[a-z0-9_]{1,40}$/i.test(ultimo) ? ultimo.toUpperCase() : 'OTRO';
+}
+
+/**
+ * Código de diagnóstico SEGURO para `rescates_ia.error_codigo` ante un HTTP 400 del proveedor (§7.41). Solo usa el
+ * estado, `error.code`, `error.param` y patrones acotados sobre el mensaje; el resultado es siempre uno de un conjunto
+ * cerrado de códigos (o `IA_400_PARAM_<NOMBRE>` con un nombre de parámetro saneado): nunca contiene texto del proveedor,
+ * del documento, nombres de archivo ni claves S3. No decide nada: solo etiqueta el fallo.
+ */
+export function codigoError400Ia(e: ErrorHttpProveedorIa): string {
+  const codigo = e.codigo ?? '';
+  const mensaje = e.mensaje ?? '';
+  const parametro = (e.parametro ?? '').trim();
+  const ruta = parametro.replace(/\[\d+\]/g, '').toLowerCase();
+  if (ARCHIVO_NO_ADMITIDO_CODIGO.test(codigo) || ARCHIVO_NO_ADMITIDO_MENSAJE.test(mensaje)) return 'IA_400_UNSUPPORTED_FILE';
+  if (ARCHIVO_INVALIDO_CODIGO.test(codigo) || ARCHIVO_INVALIDO_MENSAJE.test(mensaje)) return 'IA_400_INVALID_FILE';
+  if (/(^|\.)detail$/.test(ruta) || DETALLE_MENSAJE.test(mensaje)) return 'IA_400_PARAM_DETAIL';
+  if (ruta.startsWith('reasoning') || /reasoning/i.test(mensaje)) return 'IA_400_REASONING';
+  if (ruta.startsWith('text.format') || ruta.includes('schema') || /schema/i.test(codigo) || ESQUEMA_MENSAJE.test(mensaje)) return 'IA_400_SCHEMA';
+  if (ARCHIVO_ENTRADA.test(ruta) || ARCHIVO_ENTRADA.test(mensaje)) return 'IA_400_INPUT_FILE';
+  if (parametro) return `IA_400_PARAM_${parametroNormalizado(parametro)}`;
+  return 'IA_ERROR_400';
+}

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { ErrorContingenciaS3 } from '../../../domain/contingencia-s3/clave-contingencia';
 import {
-  FORMATOS_RESCATE_S3, TIPOS_RESCATE_S3, decidirRescateS3, valoresRescatadosS3,
+  FORMATOS_RESCATE_S3, TIPOS_RESCATE_S3, codigoError400Ia, decidirRescateS3, valoresRescatadosS3,
 } from '../../../domain/contingencia-s3/rescate-ia-s3';
 import type { TipoDocumento } from '../../../domain/entities/documento.entity';
 import type {
@@ -194,14 +194,18 @@ export class RescateIaS3UseCase {
         return { ...base, estado: 'bloqueado', transitorio: false, invocado: false, devolverIntento: true, proveedor: null, modelo: null, tokensEntrada: 0,
           tokensSalida: 0, costoUsd: 0, duracionMs: 0, errorCodigo: `NO_AUTORIZADO_${e.motivo}`.toUpperCase().slice(0, 60) };
       }
-      const f = e as Error & { transitorio?: boolean; estadoHttp?: number | null; codigo?: string | null;
+      const f = e as Error & { transitorio?: boolean; estadoHttp?: number | null; codigo?: string | null; parametro?: string | null;
         uso?: { modelo?: string; tokensEntrada?: number; tokensSalida?: number; costoUsd?: number } | null };
       const sinSaldo = SIN_SALDO.test(`${f.codigo ?? ''} ${f.message ?? ''}`);
       const ritmo = !sinSaldo && f.estadoHttp === 429;
       const timeout = /timeout|timed out|abort/i.test(`${f.name} ${f.message}`);
       if (sinSaldo) r.detenidoPor ??= 'sin_saldo';
       else if (ritmo) r.detenidoPor ??= 'ritmo';
-      const codigo = sinSaldo ? 'IA_SIN_SALDO' : ritmo ? 'IA_RITMO' : timeout ? 'IA_TIEMPO_AGOTADO' : `IA_ERROR${f.estadoHttp ? `_${f.estadoHttp}` : ''}`;
+      // Un 400 se etiqueta con un código cerrado (parámetro, archivo, esquema, razonamiento): el mensaje del proveedor
+      // solo se examina aquí, en memoria, y nunca se guarda ni se registra.
+      const codigo = sinSaldo ? 'IA_SIN_SALDO' : ritmo ? 'IA_RITMO' : timeout ? 'IA_TIEMPO_AGOTADO'
+        : f.estadoHttp === 400 ? codigoError400Ia({ estadoHttp: 400, codigo: f.codigo, parametro: f.parametro, mensaje: f.message })
+        : `IA_ERROR${f.estadoHttp ? `_${f.estadoHttp}` : ''}`;
       return {
         ...base, estado: 'fallido', transitorio: sinSaldo || ritmo || timeout || f.transitorio === true,
         // Sin saldo la llamada se rechazó antes de leer: no consume intento (se reintenta al recargar).
