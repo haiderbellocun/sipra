@@ -1,3 +1,4 @@
+import type { RescateAplicable } from '../../contingencia-s3/rescate-ia-s3';
 import type {
   AlcanceEvaluacion, Clasificacion, EstadoEvaluacion, EstadoIdentidad, EstadoProceso, EstadoVinculo, EtapaEvaluacion, EvidenciaIdentidad,
   PracticaSgpVinculable, VinculoCarpeta,
@@ -239,7 +240,69 @@ export interface CarpetaParaValidar {
   carpetaId: string;
   identidad: { estado: 'exact' | 'probable' | 'ambiguous' | 'unmatched'; cedulaHmac: string | null; objetos: string[] };
   practica: PracticaContexto | null;
-  documentos: DocumentoParaValidar[];
+  documentos: DocumentoValidable[];
+}
+
+/**
+ * Documento con lo que la validación y el rescate necesitan: formato real, validación vigente y, si existe, el rescate
+ * con IA APLICABLE (terminal con datos y del mismo contenido, §7.41). Sin valores personales.
+ */
+export interface DocumentoValidable extends DocumentoParaValidar {
+  formatoReal: string | null;
+  validacionEstado: string;
+  rescate: RescateAplicable | null;
+}
+
+// ── IA de rescate de la evaluación S3 (§7.41) ──
+export type EstadoRescateS3 = 'omitido' | 'en_curso' | 'recuperado' | 'parcial' | 'sin_datos' | 'fallido' | 'bloqueado';
+
+export interface CandidatoRescate { objetoId: string; carpetaId: string }
+
+export interface RescateReclamado { objetoId: string; clave: string; sha256: string | null; intentos: number }
+
+export interface ResultadoRescateParaGuardar {
+  objetoId: string;
+  estado: Exclude<EstadoRescateS3, 'omitido' | 'en_curso'>;
+  /** Fallo que puede reintentarse (tiempo agotado, ritmo, 5xx) mientras queden intentos. */
+  transitorio: boolean;
+  /** true si hubo llamada real al proveedor (cuenta para el tope de intentos y el costo). */
+  invocado: boolean;
+  /** El intento no llegó al proveedor (falla de S3): no consume intento. */
+  devolverIntento: boolean;
+  camposRecuperados: string[];
+  camposDescartados: { campo: string; motivo: string }[];
+  datos: Record<string, string | number>;
+  identificacionesHmac: string[];
+  sha256: string | null;
+  proveedor: string | null;
+  modelo: string | null;
+  tokensEntrada: number;
+  tokensSalida: number;
+  costoUsd: number;
+  duracionMs: number;
+  errorCodigo: string | null;
+}
+
+export interface ResumenRescates {
+  porEstado: Record<EstadoRescateS3, number>;
+  llamadasIa: number;
+  costoUsd: number;
+  camposRecuperados: number;
+}
+
+export interface RescateIaS3RepositorioPort {
+  /**
+   * Candidatos de la ejecución (filtro barato en SQL): tipo con rescate, procesado o ilegible, formato admitido, validación
+   * `no_evaluable` y sin rescate terminal. Un rescate omitido vuelve a ser candidato solo si su validación cambió después.
+   */
+  candidatosRescate(ejecucionId: string, despuesDe: string | null, limite: number, tipos: readonly string[], formatos: readonly string[], maxIntentos: number, segundosAbandono: number): Promise<CandidatoRescate[]>;
+  /** Registra la decisión de NO invocar (sin costo); nunca pisa un rescate que ya se intentó. */
+  registrarOmisiones(ejecucionId: string, omisiones: { objetoId: string; tipo: string; motivo: string }[]): Promise<void>;
+  /** Reclama atómicamente (un solo proceso por documento); suma un intento. Devuelve solo lo reclamado. */
+  reclamarRescates(ejecucionId: string, pedidos: { objetoId: string; tipo: string; campos: string[] }[], maxIntentos: number, segundosAbandono: number): Promise<RescateReclamado[]>;
+  registrarResultadoRescate(r: ResultadoRescateParaGuardar): Promise<void>;
+  costoRescates(ejecucionId: string): Promise<number>;
+  resumenRescates(ejecucionId: string): Promise<ResumenRescates>;
 }
 
 export interface ResultadoValidacionParaGuardar { objetoId: string; estado: Exclude<EstadoValidacion, 'pendiente'>; reglas: ResultadoReglaDocumento[] }

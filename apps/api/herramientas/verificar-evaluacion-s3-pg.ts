@@ -11,6 +11,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { DataSource } from 'typeorm';
 import { EvaluacionS3UseCase } from '../src/application/use-cases/contingencia-s3/evaluacion-s3.use-case';
+import { RescateIaS3UseCase } from '../src/application/use-cases/contingencia-s3/rescate-ia-s3.use-case';
+import type { ResultadoRescateIa, SolicitudRescateIa } from '../src/domain/ports/out/servicios-externos.port';
 import { ErrorContingenciaS3, hashClaveObjeto } from '../src/domain/contingencia-s3/clave-contingencia';
 import type { EjecucionEvaluacion, EvaluadorContenidoPort, LecturaContenido } from '../src/domain/ports/out/evaluacion-s3.port';
 import type { LectorContingenciaS3Port, ObjetoContingenciaS3, PaginaContingenciaS3 } from '../src/domain/ports/out/lector-contingencia-s3.port';
@@ -103,6 +105,9 @@ async function main(): Promise<void> {
     await ds.runMigrations({ transaction: 'each' });
     const col = async (t: string, c: string): Promise<boolean> => (await ds.query(`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = 'contingencia_s3' AND table_name = $1 AND column_name = $2`, [t, c]))[0].n === 1;
     ok('migración 31: estado_proceso, identidad cifrada y métricas', await col('objetos', 'estado_proceso') && await col('carpetas', 'cedula_cifrada') && await col('ejecuciones', 'llamadas_get') && !(await col('objetos', 'estado_procesamiento')));
+    ok('migración 34: tabla aislada rescates_ia', await col('rescates_ia', 'llamadas_ia') && await col('rescates_ia', 'identificaciones_hmac'));
+    await ds.undoLastMigration({ transaction: 'each' }); // 34: rescate con IA
+    ok('reversión 34: sin rescates_ia; objetos intacto', !(await col('rescates_ia', 'objeto_id')) && await col('objetos', 'validacion_estado'));
     await ds.undoLastMigration({ transaction: 'each' }); // 33: validación
     await ds.undoLastMigration({ transaction: 'each' }); // 32: lectura OLE
     await ds.undoLastMigration({ transaction: 'each' });
@@ -111,6 +116,8 @@ async function main(): Promise<void> {
     ok('subida de nuevo', await col('objetos', 'estado_proceso'));
     const priv = (await ds.query(`SELECT has_table_privilege('sipra_app', 'contingencia_s3.objetos', 'DELETE') AS d, has_table_privilege('sipra_app', 'contingencia_s3.carpetas', 'UPDATE') AS up`))[0];
     ok('sipra_app: sin DELETE', priv.d === false && priv.up === true);
+    const privR = (await ds.query(`SELECT has_table_privilege('sipra_app', 'contingencia_s3.rescates_ia', 'DELETE') AS d, has_table_privilege('sipra_app', 'contingencia_s3.rescates_ia', 'UPDATE') AS up`))[0];
+    ok('sipra_app en rescates_ia: SELECT/INSERT/UPDATE, sin DELETE', privR.d === false && privR.up === true);
 
     // Histórico publicado sintético: prácticas 1001–1005 (el estudiante A tiene 1001 y 1002). 1006 NO está (posterior al corte).
     const version = randomUUID();
@@ -256,6 +263,58 @@ async function main(): Promise<void> {
     ok('documento no procesable (vacío) → validación no_evaluable', (await val('vacio.pdf')).validacion_estado !== 'pendiente');
     const volcadoVal = (await ds.query(`SELECT coalesce(string_agg(detalle::text, ' '), '') AS t FROM contingencia_s3.validaciones`))[0].t as string;
     ok('validaciones: ninguna cédula ni texto del documento en el detalle', !/1000000(101|303|404|444|606|999)|se encuentra ACTIVO/.test(volcadoVal));
+
+    // ── IA de rescate (§7.41) con una IA SIMULADA (nada sale a OpenAI) ──
+    // Un certificado EPS sintético cuyo estado y fecha la lectura local no trae: validación no_evaluable.
+    const C7 = `${C(1001)}/EPS sin datos.pdf`;
+    s3.contenido.set(C7, Buffer.from('PDF sintetico sin texto util', 'utf8'));
+    const carpeta1 = (await ds.query(`SELECT id FROM contingencia_s3.carpetas WHERE identificador = $1`, [md5('1001')]))[0].id as string;
+    const [nuevo] = (await ds.query(`INSERT INTO contingencia_s3.objetos (carpeta_id, bucket, clasificador_version, clave, clave_hash, nombre, extension, tamano, tipo_documental, clasificacion_metodo,
+        clasificacion_confianza, estado_proceso, formato_real, datos, identificaciones_hmac, ultima_ejecucion_id, sha256_contenido, validacion_estado)
+      SELECT $1, 'new-docs-practicas', 'sintetico', $2, $3, 'EPS sin datos.pdf', 'pdf', 30, 'certificado_eps', 'contenido_nativo', 'alta', 'procesado', 'pdf',
+             jsonb_build_object('version', 'evaluacion/5', 'clasificacionEps', 'certificado_eps_probable'), ARRAY[$4]::text[], $5, $6, 'pendiente'
+      RETURNING id`, [carpeta1, C7, hashClaveObjeto(C7), cifrador.hmacIdentificacion('1000000101'), fin3!.id,
+      createHash('sha256').update(Buffer.from('PDF sintetico sin texto util', 'utf8')).digest('hex')])) as { id: string }[];
+    await uc.validarCarpetas([carpeta1]);
+    ok('rescate: el EPS sin estado ni fecha queda no_evaluable antes del rescate', (await val('EPS sin datos.pdf')).validacion_estado === 'no_evaluable');
+    const llamadasIa: SolicitudRescateIa[] = [];
+    const iaFalsa = {
+      async rescatar(sol: SolicitudRescateIa): Promise<ResultadoRescateIa> {
+        llamadasIa.push(sol);
+        return { fuente: 'ia_rescate', invocado: true, camposSolicitados: [...sol.camposSolicitados], camposRechazados: [], modelo: 'modelo-sintetico', proveedor: 'openai',
+          campos: { estado_afiliacion: { valor: 'ACTIVO', confianza: 0.9, evidencia: 'p1' }, fecha_expedicion: { valor: '01/03/2024', confianza: 0.9, evidencia: 'p1' } },
+          tokensEntrada: 900, tokensSalida: 40, tokensCache: 0, tokensRazonamiento: 0, costoUsd: 0.0123, duracionMs: 10 };
+      },
+    };
+    const rescate = new RescateIaS3UseCase(s3, repo, iaFalsa, uc, (x) => cifrador.hmacIdentificacion(x), {
+      interruptores: { habilitado: true, eps: true, rut: true, camara: true, acta: true }, ambiente: 'dev', concurrencia: 2, maxDocumentos: 100,
+      presupuestoUsd: 5, maxIntentos: 2, segundosAbandono: 900, lote: 2,
+    });
+    const antesRescate = (await ds.query(`SELECT llamadas_list, llamadas_get, documentos_evaluados, estado, actualizado_en FROM contingencia_s3.ejecuciones WHERE id = $1`, [fin3!.id]))[0];
+    const getsS3 = s3.objetos.length;
+    const r1 = await rescate.ejecutar(fin3!.id);
+    ok('rescate: UNA llamada, solo para el documento insuficiente y con los campos faltantes', llamadasIa.length === 1 && r1.recuperados === 1
+      && llamadasIa[0].camposSolicitados.join(',') === 'estado_afiliacion,fecha_expedicion', JSON.stringify({ r1, c: llamadasIa.map((x) => x.camposSolicitados) }));
+    const filaR = (await ds.query(`SELECT estado, intentos, llamadas_ia, datos, campos_recuperados, costo_usd::float8 AS costo, modelo FROM contingencia_s3.rescates_ia WHERE objeto_id = $1`, [nuevo.id]))[0];
+    ok('rescate: registro técnico (estado, intentos, llamadas, modelo, costo) y datos normalizados', filaR?.estado === 'recuperado' && filaR.intentos === 1 && filaR.llamadas_ia === 1
+      && filaR.datos.fecha === '2024-03-01' && filaR.datos.estado === 'ACTIVO' && filaR.modelo === 'modelo-sintetico' && filaR.costo === 0.0123, JSON.stringify(filaR));
+    const valR = await val('EPS sin datos.pdf');
+    const marca = await reglaDe('EPS sin datos.pdf', 'datos_recuperados_ia');
+    ok('rescate: la validación pasa a requiere_revision (nunca cumple), con la regla informativa', valR.validacion_estado === 'requiere_revision' && marca?.resultado === 'requiere_revision',
+      JSON.stringify({ valR, marca }));
+    const despuesRescate = (await ds.query(`SELECT llamadas_list, llamadas_get, documentos_evaluados, estado, actualizado_en FROM contingencia_s3.ejecuciones WHERE id = $1`, [fin3!.id]))[0];
+    ok('rescate: la ejecución NO cambió (llamadas_list, GET, evaluados, estado, punto de control) y no se listó S3', JSON.stringify(antesRescate) === JSON.stringify(despuesRescate)
+      && s3.objetos.length === getsS3, JSON.stringify({ antesRescate, despuesRescate }));
+    const r2 = await rescate.ejecutar(fin3!.id);
+    ok('rescate: una segunda corrida (reinicio) no repite la llamada', llamadasIa.length === 1 && r2.llamadas === 0, JSON.stringify(r2));
+    // Reclamo atómico: dos procesos a la vez sobre el mismo documento → uno solo lo obtiene.
+    await ds.query(`UPDATE contingencia_s3.rescates_ia SET estado = 'fallido', transitorio = true, intentos = 1 WHERE objeto_id = $1`, [nuevo.id]);
+    const [a1, a2] = await Promise.all([1, 2].map(() => repo.reclamarRescates(fin3!.id, [{ objetoId: nuevo.id, tipo: 'certificado_eps', campos: ['estado_afiliacion'] }], 2, 900)));
+    ok('rescate: reclamo concurrente → un solo proceso obtiene el documento', a1.length + a2.length === 1, JSON.stringify({ a1: a1.length, a2: a2.length }));
+    ok('rescate: tras 2 intentos ya no es reclamable (tope de llamadas)', (await repo.reclamarRescates(fin3!.id, [{ objetoId: nuevo.id, tipo: 'certificado_eps', campos: [] }], 2, 0)).length === 0);
+    await ds.query(`UPDATE contingencia_s3.rescates_ia SET estado = 'recuperado' WHERE objeto_id = $1`, [nuevo.id]);
+    const volcadoR = (await ds.query(`SELECT coalesce(string_agg(to_jsonb(r)::text, ' '), '') AS t FROM contingencia_s3.rescates_ia r`))[0].t as string;
+    ok('rescate: ninguna cédula ni texto en rescates_ia (documento solo como HMAC)', !/1000000(101|303|404|444|606|999)|sin texto util/.test(volcadoR));
     ok('nada fuera de contingencia_s3 cambió', ajenaAntes === await huellaAjena());
   } finally {
     await ds.destroy();

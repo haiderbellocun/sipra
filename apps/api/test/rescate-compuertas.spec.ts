@@ -255,12 +255,21 @@ describe('Estructura: nadie salvo el proveedor protegido y el pipeline invoca el
   }
   const todos = archivos(RAIZ).map((ruta) => ({ ruta: ruta.slice(RAIZ.length + 1).replace(/\\/g, '/'), texto: readFileSync(ruta, 'utf8') }));
 
-  it('`.rescatar(` solo aparece en el pipeline (vía el puerto) y en el proveedor protegido', () => {
+  it('`.rescatar(` solo aparece en el pipeline y la etapa S3 (vía el puerto) y en el proveedor protegido', () => {
     const llamadas = todos.filter((f) => /\.rescatar\(/.test(f.texto)).map((f) => f.ruta).sort();
     expect(llamadas).toEqual([
+      'application/use-cases/contingencia-s3/rescate-ia-s3.use-case.ts',
       'application/use-cases/documentos/pipeline-validacion.use-case.ts',
       'infrastructure/adapters/ia/lectura-rescate-ia-segura.adapter.ts',
     ]);
+  });
+
+  it('evaluación S3 (§7.41): el trabajador compilado solo usa OpenAI ENVUELTO en el proveedor protegido; el dominio no importa infraestructura', () => {
+    const fuera = todos.filter((f) => /new ExtraccionOpenAiAdapter\(/.test(f.texto)).map((f) => f.ruta);
+    expect(fuera).toEqual(['trabajador-evaluacion-s3.ts']);
+    const t = todos.find((f) => f.ruta === 'trabajador-evaluacion-s3.ts')!.texto;
+    expect(t).toMatch(/new LecturaRescateIaSeguraAdapter\(config, new ExtraccionOpenAiAdapter\(/);
+    expect(todos.find((f) => f.ruta === 'domain/contingencia-s3/rescate-ia-s3.ts')?.texto).not.toMatch(/@nestjs|typeorm|fastify|infrastructure\//);
   });
 
   it('la capa de aplicación nunca inyecta el adaptador de OpenAI: solo el token del puerto', () => {

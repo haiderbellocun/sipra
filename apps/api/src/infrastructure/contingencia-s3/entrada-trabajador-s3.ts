@@ -1,4 +1,5 @@
 import type { VistaEjecucion } from '../../application/use-cases/contingencia-s3/evaluacion-s3.use-case';
+import type { ResumenRescates } from '../../domain/ports/out/evaluacion-s3.port';
 
 /**
  * Reglas de ENTRADA del trabajador compilado de la evaluación documental S3 (`dist/trabajador-evaluacion-s3.js`, §7.40),
@@ -10,7 +11,10 @@ import type { VistaEjecucion } from '../../application/use-cases/contingencia-s3
  *    (`completo`, `prueba`) ni que repita el descubrimiento;
  *  - una base que no sea local exige `CONTINGENCIA_S3_BASE_REMOTA_CONFIRMADA=true`;
  *  - para trabajar: `AWS_S3_CONTINGENCIA_ENABLED=true`, clave PII de 32 bytes y credenciales AWS NO ambiguas
- *    (con `AWS_PROFILE` declarado, el SDK v3 omite `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` del entorno).
+ *    (con `AWS_PROFILE` declarado, el SDK v3 omite `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` del entorno);
+ *  - `rescatar-ia <id>` (§7.41): además, la etapa de rescate encendida y AUTORIZADA para documentos reales
+ *    (`CONTINGENCIA_S3_RESCATE_IA_HABILITADO` y `CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO`), la IA de rescate
+ *    existente encendida con al menos un tipo (`IA_RESCATE_*`), `OPENAI_API_KEY` y un presupuesto explícito en USD.
  *
  * Los mensajes nombran variables, nunca valores (ni llaves, ni contraseñas, ni la clave PII).
  */
@@ -18,8 +22,10 @@ import type { VistaEjecucion } from '../../application/use-cases/contingencia-s3
 export const BUCKET_EVALUACION_S3 = 'new-docs-practicas';
 export const PREFIJO_EVALUACION_S3 = 'docs/';
 
-export type ComandoTrabajadorS3 = 'trabajar' | 'estado' | 'reanudar' | 'pausar';
-const COMANDOS: readonly ComandoTrabajadorS3[] = ['trabajar', 'estado', 'reanudar', 'pausar'];
+export type ComandoTrabajadorS3 = 'trabajar' | 'estado' | 'reanudar' | 'pausar' | 'rescatar-ia';
+const COMANDOS: readonly ComandoTrabajadorS3[] = ['trabajar', 'estado', 'reanudar', 'pausar', 'rescatar-ia'];
+/** Interruptores por tipo de la IA de rescate existente (§7.35): al menos uno para que la etapa tenga sentido. */
+const FLAGS_RESCATE_POR_TIPO = ['IA_RESCATE_EPS', 'IA_RESCATE_RUT', 'IA_RESCATE_CAMARA', 'IA_RESCATE_ACTA'] as const;
 /** Crean una ejecución nueva o un descubrimiento (ListObjectsV2): jamás desde el trabajador compilado. */
 const COMANDOS_PROHIBIDOS = ['completo', 'prueba'];
 /** Existen en la CLI local, no aquí. */
@@ -48,6 +54,8 @@ export interface EntradaTrabajadorS3 {
   ocrMaxPaginas: number;
   memoriaMaxMb: number;
   maxObjetoBytes: number;
+  /** Solo con `rescatar-ia`: límites de costo y ritmo de la etapa de rescate. */
+  rescate: { concurrencia: number; maxDocumentos: number; presupuestoUsd: number; maxIntentos: number } | null;
 }
 
 type Entorno = Record<string, string | undefined>;
@@ -92,7 +100,7 @@ export function interpretarEntrada(argv: readonly string[], env: Entorno): Entra
     throw new EntradaTrabajadorInvalida(`Comando no admitido. Use: ${COMANDOS.join(', ')}`);
   }
   const comando = crudo as ComandoTrabajadorS3;
-  const conId = comando === 'reanudar' || comando === 'pausar';
+  const conId = comando === 'reanudar' || comando === 'pausar' || comando === 'rescatar-ia';
   if (conId && !UUID.test(arg ?? '')) throw new EntradaTrabajadorInvalida(`«${comando}» exige el id (UUID) de la ejecución`);
   if ((!conId && arg !== undefined) || sobrantes.length) throw new EntradaTrabajadorInvalida(`«${comando}» no admite argumentos adicionales`);
 
@@ -108,7 +116,7 @@ export function interpretarEntrada(argv: readonly string[], env: Entorno): Entra
   const region = valor(env, 'AWS_S3_REGION') || 'us-east-1';
   if (!/^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(region)) throw new EntradaTrabajadorInvalida('AWS_S3_REGION no es una región válida (p. ej. us-east-1)');
 
-  const trabaja = comando === 'trabajar' || comando === 'reanudar';
+  const trabaja = comando === 'trabajar' || comando === 'reanudar' || comando === 'rescatar-ia';
   let clavePii: string | null = valor(env, 'CONTINGENCIA_S3_CLAVE_PII') || null;
   if (trabaja) {
     if (valor(env, 'AWS_S3_CONTINGENCIA_ENABLED') !== 'true') {
@@ -125,6 +133,7 @@ export function interpretarEntrada(argv: readonly string[], env: Entorno): Entra
     throw new EntradaTrabajadorInvalida('CONTINGENCIA_S3_CLAVE_PII debe ser una clave de 32 bytes en base64');
   }
   if (!trabaja) clavePii = null; // estado y pausar no descifran nada
+  const rescate = comando === 'rescatar-ia' ? reglasRescate(env) : null;
 
   return {
     comando, ejecucionId: conId ? arg : null, trabaja, baseRemota, region, clavePii,
@@ -133,6 +142,39 @@ export function interpretarEntrada(argv: readonly string[], env: Entorno): Entra
     ocrMaxPaginas: entero(env, 'CONTINGENCIA_S3_OCR_MAX_PAGINAS', 2, 1, 10),
     memoriaMaxMb: entero(env, 'CONTINGENCIA_S3_MEMORIA_MAX_MB', 1536, 256, 16_384),
     maxObjetoBytes: entero(env, 'S3_CONTINGENCIA_MAX_OBJECT_MB', 50, 1, 500) * 1048576,
+    rescate,
+  };
+}
+
+/**
+ * Reglas de la etapa de rescate con IA (§7.41). Fallo cerrado: cada interruptor solo se enciende con «true» exacto.
+ * Los documentos del bucket son REALES (no sintéticos): enviarlos a un proveedor externo exige la autorización
+ * institucional explícita, además de la política existente de la IA de rescate (que la segunda compuerta vuelve a
+ * comprobar antes de cada llamada).
+ */
+function reglasRescate(env: Entorno): NonNullable<EntradaTrabajadorS3['rescate']> {
+  if (valor(env, 'CONTINGENCIA_S3_RESCATE_IA_HABILITADO') !== 'true') {
+    throw new EntradaTrabajadorInvalida('La etapa de rescate con IA está apagada (CONTINGENCIA_S3_RESCATE_IA_HABILITADO)');
+  }
+  if (valor(env, 'CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO') !== 'true') {
+    throw new EntradaTrabajadorInvalida(
+      'Los documentos del bucket son reales: enviar alguno a OpenAI exige la autorización institucional (CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO=true)',
+    );
+  }
+  if (valor(env, 'IA_RESCATE_HABILITADO') !== 'true') throw new EntradaTrabajadorInvalida('La IA de rescate está apagada (IA_RESCATE_HABILITADO)');
+  if (!FLAGS_RESCATE_POR_TIPO.some((k) => valor(env, k) === 'true')) {
+    throw new EntradaTrabajadorInvalida(`Ningún tipo autorizado para el rescate (${FLAGS_RESCATE_POR_TIPO.join(', ')})`);
+  }
+  if (!valor(env, 'OPENAI_API_KEY')) throw new EntradaTrabajadorInvalida('Falta OPENAI_API_KEY (desde Secret Manager)');
+  const presupuesto = Number(valor(env, 'CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD'));
+  if (!valor(env, 'CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD') || !Number.isFinite(presupuesto) || presupuesto <= 0 || presupuesto > 1000) {
+    throw new EntradaTrabajadorInvalida('CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD es obligatorio: un monto en USD mayor que 0 y hasta 1000');
+  }
+  return {
+    concurrencia: entero(env, 'CONTINGENCIA_S3_RESCATE_IA_CONCURRENCIA', 2, 1, 4),
+    maxDocumentos: entero(env, 'CONTINGENCIA_S3_RESCATE_IA_MAX_DOCUMENTOS', 500, 1, 100_000),
+    presupuestoUsd: presupuesto,
+    maxIntentos: entero(env, 'CONTINGENCIA_S3_RESCATE_IA_MAX_INTENTOS', 2, 1, 3),
   };
 }
 
@@ -156,5 +198,14 @@ export function resumenEjecucion(v: VistaEjecucion | null, rssMb: number): strin
     `validados=${v.validacionesTerminales}`, `val_pct=${v.porcentajeValidacion ?? '—'}`,
     `val(cumple/no/rev/na/ne)=${v.valCumple}/${v.valNoCumple}/${v.valRequiereRevision}/${v.valNoAplica}/${v.valNoEvaluable}`,
     `seg=${v.segundosActivos}`, `rss_mb=${rssMb}`,
+  ].join(' ');
+}
+
+/** Rescate con IA acumulado de la ejecución (§7.41): solo conteos, llamadas y costo. */
+export function resumenRescate(r: ResumenRescates): string {
+  const e = r.porEstado;
+  return [
+    `rescates(recuperado/parcial/sin_datos/fallido/bloqueado/omitido/en_curso)=${e.recuperado}/${e.parcial}/${e.sin_datos}/${e.fallido}/${e.bloqueado}/${e.omitido}/${e.en_curso}`,
+    `llamadas_ia=${r.llamadasIa}`, `campos_recuperados=${r.camposRecuperados}`, `costo_usd_acumulado=${r.costoUsd}`,
   ].join(' ');
 }

@@ -7,8 +7,9 @@ import { definicionDe } from '../../../../domain/entities/parametro.entity';
 import {
   CambiosEjecucion, CarpetaParaValidar, DetalleCarpeta, ReglaGuardada, ResultadoValidacionParaGuardar, DocumentoEnCola, EjecucionActivaError, EjecucionEvaluacion, EvaluacionS3RepositorioPort, EvidenciasCarpeta,
   FiltroCarpetas, IdentidadParaGuardar, MetricasLote, ObjetoCarpeta, ObjetoDescubierto, Paginado, ResultadoEvaluacionDocumento, ResultadoPagina,
-  ResumenCarpeta, ResumenCarpetas,
+  ResumenCarpeta, ResumenCarpetas, CandidatoRescate, EstadoRescateS3, RescateIaS3RepositorioPort, RescateReclamado, ResultadoRescateParaGuardar, ResumenRescates,
 } from '../../../../domain/ports/out/evaluacion-s3.port';
+import { VERSION_RESCATE_S3 } from '../../../../domain/contingencia-s3/rescate-ia-s3';
 
 /**
  * Persistencia de la evaluación documental S3 en el esquema aislado `contingencia_s3` (migraciones 30 y 31).
@@ -89,7 +90,10 @@ function filas(r: unknown): Fila[] {
   return Array.isArray(r) ? (r as Fila[]) : [];
 }
 
-export class EvaluacionS3PostgresAdapter implements EvaluacionS3RepositorioPort {
+export class EvaluacionS3PostgresAdapter implements EvaluacionS3RepositorioPort, RescateIaS3RepositorioPort {
+  /** La migración 34 (rescate con IA) aún no corrió en esta base: se valida sin rescate. */
+  private sinTablaRescate = false;
+
   constructor(private readonly ds: DataSource) {}
 
   // ── Ejecuciones ────────────────────────────────────────────────────────
@@ -566,9 +570,7 @@ export class EvaluacionS3PostgresAdapter implements EvaluacionS3RepositorioPort 
         if ((e as { code?: string }).code !== '42P01') throw e;
       }
     }
-    const docs = filas(await this.ds.query(
-      `SELECT id, carpeta_id, tipo_documental, estado_proceso, clasificacion_metodo, clasificacion_confianza, datos, identificaciones_hmac
-         FROM contingencia_s3.objetos WHERE carpeta_id = ANY($1::uuid[]) AND NOT no_observado AND estado_proceso IN ${TERMINALES_SQL}`, [carpetaIds]));
+    const docs = await this.documentosParaValidar(carpetaIds);
     return carpetas.map((c) => ({
       carpetaId: String(c.id),
       identidad: { estado: c.identidad_estado as CarpetaParaValidar['identidad']['estado'], cedulaHmac: s(c.cedula_hmac), objetos: (c.identidad_objetos as string[] | null) ?? [] },
@@ -576,9 +578,117 @@ export class EvaluacionS3PostgresAdapter implements EvaluacionS3RepositorioPort 
       documentos: docs.filter((d) => String(d.carpeta_id) === String(c.id)).map((d) => ({
         id: String(d.id), tipo: String(d.tipo_documental), estadoProceso: String(d.estado_proceso), clasificacionMetodo: String(d.clasificacion_metodo),
         clasificacionConfianza: String(d.clasificacion_confianza), datos: (d.datos as Record<string, unknown> | null) ?? null,
-        identificacionesHmac: (d.identificaciones_hmac as string[] | null) ?? [],
+        identificacionesHmac: (d.identificaciones_hmac as string[] | null) ?? [], formatoReal: s(d.formato_real), validacionEstado: String(d.validacion_estado),
+        rescate: Array.isArray(d.r_campos) && d.r_campos.length
+          ? { datos: (d.r_datos as Record<string, string | number> | null) ?? {}, identificacionesHmac: (d.r_hmacs as string[] | null) ?? [], camposRecuperados: d.r_campos as string[] }
+          : null,
       })),
     }));
+  }
+
+  /**
+   * Documentos terminales de las carpetas, con el rescate con IA aplicable (§7.41): terminal con datos y del MISMO
+   * contenido (sha256). Si la migración 34 aún no corrió (tabla ausente), se valida como antes, sin rescate.
+   */
+  private async documentosParaValidar(carpetaIds: string[]): Promise<Fila[]> {
+    const columnas = `o.id, o.carpeta_id, o.tipo_documental, o.estado_proceso, o.clasificacion_metodo, o.clasificacion_confianza, o.datos, o.identificaciones_hmac,
+      o.formato_real, o.validacion_estado`;
+    const filtro = `o.carpeta_id = ANY($1::uuid[]) AND NOT o.no_observado AND o.estado_proceso IN ${TERMINALES_SQL}`;
+    if (!this.sinTablaRescate) {
+      try {
+        return filas(await this.ds.query(
+          `SELECT ${columnas}, r.datos AS r_datos, r.identificaciones_hmac AS r_hmacs, r.campos_recuperados AS r_campos
+             FROM contingencia_s3.objetos o
+             LEFT JOIN contingencia_s3.rescates_ia r ON r.objeto_id = o.id AND r.estado IN ('recuperado', 'parcial')
+                  AND r.sha256_contenido IS NOT DISTINCT FROM o.sha256_contenido
+            WHERE ${filtro}`, [carpetaIds]));
+      } catch (e) {
+        if ((e as { code?: string }).code !== '42P01') throw e;
+        this.sinTablaRescate = true;
+      }
+    }
+    return filas(await this.ds.query(`SELECT ${columnas} FROM contingencia_s3.objetos o WHERE ${filtro}`, [carpetaIds]));
+  }
+
+  // ── IA de rescate (§7.41) ──────────────────────────────────────────────
+
+  async candidatosRescate(ejecucionId: string, despuesDe: string | null, limite: number, tipos: readonly string[], formatos: readonly string[], maxIntentos: number,
+    segundosAbandono: number): Promise<CandidatoRescate[]> {
+    return filas(await this.ds.query(
+      `SELECT o.id, o.carpeta_id FROM contingencia_s3.objetos o
+         LEFT JOIN contingencia_s3.rescates_ia r ON r.objeto_id = o.id
+        WHERE o.ultima_ejecucion_id = $1 AND o.validacion_estado = 'no_evaluable' AND ($2::uuid IS NULL OR o.id > $2::uuid) AND NOT o.no_observado
+          AND o.tipo_documental = ANY($3::text[]) AND o.estado_proceso IN ('procesado', 'ilegible') AND o.formato_real = ANY($4::text[])
+          AND (r.objeto_id IS NULL
+               OR (r.estado = 'omitido' AND o.validado_en > r.actualizado_en)
+               OR (r.estado = 'en_curso' AND r.intentos < $5 AND r.tomado_en < now() - make_interval(secs => $6))
+               OR (r.estado = 'fallido' AND r.transitorio AND r.intentos < $5))
+        ORDER BY o.id LIMIT $7`,
+      [ejecucionId, despuesDe, [...tipos], [...formatos], maxIntentos, segundosAbandono, limite])).map((r) => ({ objetoId: String(r.id), carpetaId: String(r.carpeta_id) }));
+  }
+
+  async registrarOmisiones(ejecucionId: string, os: { objetoId: string; tipo: string; motivo: string }[]): Promise<void> {
+    if (!os.length) return;
+    await this.ds.query(
+      `INSERT INTO contingencia_s3.rescates_ia AS r (objeto_id, ejecucion_id, tipo, estado, motivo, intentos, actualizado_en)
+       SELECT t.id, $1, t.tipo, 'omitido', t.motivo, 0, now() FROM unnest($2::uuid[], $3::text[], $4::text[]) AS t(id, tipo, motivo)
+       ON CONFLICT (objeto_id) DO UPDATE SET motivo = EXCLUDED.motivo, tipo = EXCLUDED.tipo, actualizado_en = now() WHERE r.estado = 'omitido'`,
+      [ejecucionId, os.map((o) => o.objetoId), os.map((o) => o.tipo), os.map((o) => o.motivo)]);
+  }
+
+  async reclamarRescates(ejecucionId: string, ps: { objetoId: string; tipo: string; campos: string[] }[], maxIntentos: number, segundosAbandono: number): Promise<RescateReclamado[]> {
+    if (!ps.length) return [];
+    // Atómico por documento: INSERT nuevo o reclamo de uno reintentable; un rescate terminal o en curso vigente NO se toca.
+    const ids = filas(await this.ds.query(
+      `INSERT INTO contingencia_s3.rescates_ia AS r (objeto_id, ejecucion_id, tipo, estado, intentos, campos_solicitados, tomado_en, actualizado_en)
+       SELECT t.id, $1, t.tipo, 'en_curso', 1, string_to_array(t.campos, ','), now(), now()
+         FROM unnest($2::uuid[], $3::text[], $4::text[]) AS t(id, tipo, campos)
+       ON CONFLICT (objeto_id) DO UPDATE SET estado = 'en_curso', intentos = r.intentos + 1, campos_solicitados = EXCLUDED.campos_solicitados, motivo = NULL,
+           transitorio = false, error_codigo = NULL, tomado_en = now(), actualizado_en = now()
+         WHERE r.estado = 'omitido'
+            OR (r.estado = 'en_curso' AND r.intentos < $5 AND r.tomado_en < now() - make_interval(secs => $6))
+            OR (r.estado = 'fallido' AND r.transitorio AND r.intentos < $5)
+       RETURNING r.objeto_id, r.intentos`,
+      [ejecucionId, ps.map((p) => p.objetoId), ps.map((p) => p.tipo), ps.map((p) => p.campos.join(',')), maxIntentos, segundosAbandono]));
+    if (!ids.length) return [];
+    const intentos = new Map(ids.map((r) => [String(r.objeto_id), n(r.intentos)]));
+    return filas(await this.ds.query(`SELECT id, clave, sha256_contenido FROM contingencia_s3.objetos WHERE id = ANY($1::uuid[])`, [[...intentos.keys()]]))
+      .map((r) => ({ objetoId: String(r.id), clave: String(r.clave), sha256: s(r.sha256_contenido), intentos: intentos.get(String(r.id)) ?? 1 }));
+  }
+
+  async registrarResultadoRescate(r: ResultadoRescateParaGuardar): Promise<void> {
+    await this.ds.query(
+      `UPDATE contingencia_s3.rescates_ia SET estado = $2, transitorio = $3, intentos = intentos - CASE WHEN $4 THEN 1 ELSE 0 END,
+          llamadas_ia = llamadas_ia + CASE WHEN $5 THEN 1 ELSE 0 END, campos_recuperados = $6::text[], campos_descartados = $7::jsonb, datos = $8::jsonb,
+          identificaciones_hmac = $9::text[], sha256_contenido = coalesce($10, sha256_contenido), proveedor = coalesce($11, proveedor), modelo = coalesce($12, modelo),
+          tokens_entrada = tokens_entrada + $13, tokens_salida = tokens_salida + $14, costo_usd = costo_usd + $15, duracion_ms = $16, error_codigo = $17,
+          version = $18, actualizado_en = now()
+        WHERE objeto_id = $1 AND estado = 'en_curso'`,
+      [r.objetoId, r.estado, r.transitorio, r.devolverIntento, r.invocado, r.camposRecuperados, JSON.stringify(r.camposDescartados), JSON.stringify(r.datos),
+        r.identificacionesHmac, r.sha256, r.proveedor?.slice(0, 16) ?? null, r.modelo?.slice(0, 64) ?? null, Math.round(r.tokensEntrada), Math.round(r.tokensSalida),
+        Math.max(0, r.costoUsd), Math.round(r.duracionMs), r.errorCodigo?.slice(0, 60) ?? null, VERSION_RESCATE_S3]);
+  }
+
+  async costoRescates(ejecucionId: string): Promise<number> {
+    const [r] = filas(await this.ds.query(`SELECT coalesce(sum(costo_usd), 0)::float8 AS c FROM contingencia_s3.rescates_ia WHERE ejecucion_id = $1`, [ejecucionId]));
+    return Number(r.c);
+  }
+
+  async resumenRescates(ejecucionId: string): Promise<ResumenRescates> {
+    const porEstado: Record<EstadoRescateS3, number> = { omitido: 0, en_curso: 0, recuperado: 0, parcial: 0, sin_datos: 0, fallido: 0, bloqueado: 0 };
+    let llamadasIa = 0;
+    let costoUsd = 0;
+    let camposRecuperados = 0;
+    for (const f of filas(await this.ds.query(
+      `SELECT estado, count(*)::int AS n, coalesce(sum(llamadas_ia), 0)::int AS l, coalesce(sum(costo_usd), 0)::float8 AS c,
+              coalesce(sum(cardinality(campos_recuperados)), 0)::int AS cr
+         FROM contingencia_s3.rescates_ia WHERE ejecucion_id = $1 GROUP BY estado`, [ejecucionId]))) {
+      porEstado[f.estado as EstadoRescateS3] = n(f.n);
+      llamadasIa += n(f.l);
+      costoUsd += Number(f.c);
+      camposRecuperados += n(f.cr);
+    }
+    return { porEstado, llamadasIa, costoUsd: Math.round(costoUsd * 1e6) / 1e6, camposRecuperados };
   }
 
   async guardarValidaciones(rs: ResultadoValidacionParaGuardar[], version: string): Promise<void> {

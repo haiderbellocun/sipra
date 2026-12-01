@@ -5,6 +5,7 @@
  *   node --max-old-space-size=3072 dist/trabajador-evaluacion-s3.js trabajar
  *   node dist/trabajador-evaluacion-s3.js reanudar <id>        (primer arranque tras migrar una ejecución pausada)
  *   node dist/trabajador-evaluacion-s3.js estado | pausar <id>
+ *   node dist/trabajador-evaluacion-s3.js rescatar-ia <id>     (etapa APARTE de rescate con IA, §7.41; apagada de fábrica)
  *
  * Es el MISMO trabajo que la CLI local (`herramientas/evaluacion-s3.ts`): mismo caso de uso, mismos adaptadores y mismo
  * trabajador con arriendo en PostgreSQL. Por eso conserva su lógica de puntos de control, recuperación e idempotencia:
@@ -16,13 +17,21 @@
  *    `CONTINGENCIA_S3_BASE_REMOTA_CONFIRMADA=true`;
  *  - no fuerza `AWS_PROFILE`: en Cloud Run las credenciales llegan por `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`
  *    (Secret Manager) y la cadena estándar del SDK las toma del entorno;
- *  - solo `trabajar`, `estado`, `reanudar <id>`, `pausar <id>`: nunca crea ejecuciones ni repite el descubrimiento, y no
- *    continúa una ejecución cuyo inventario no terminó (exigiría `s3:ListBucket`, que la nube no tiene).
+ *  - solo `trabajar`, `estado`, `reanudar <id>`, `pausar <id>` y `rescatar-ia <id>`: nunca crea ejecuciones ni repite el
+ *    descubrimiento, y no continúa una ejecución cuyo inventario no terminó (exigiría `s3:ListBucket`, que la nube no tiene);
+ *  - `rescatar-ia` no avanza la ejecución ni toca su arriendo: solo GetObject de los candidatos, la IA de rescate
+ *    protegida y la tabla `contingencia_s3.rescates_ia` (más la revalidación de las carpetas con datos recuperados).
  *
  * Nada de S3 toca el disco: el contenido vive en memoria mientras se lee. Imprime solo cifras y estados.
  */
 import 'reflect-metadata';
+import { ConfigService } from '@nestjs/config';
 import { DataSource, DataSourceOptions } from 'typeorm';
+import { interruptoresRescateIa } from './application/services/interruptores-rescate-ia';
+import { RescateIaS3UseCase } from './application/use-cases/contingencia-s3/rescate-ia-s3.use-case';
+import { LecturaRescateIaSeguraAdapter } from './infrastructure/adapters/ia/lectura-rescate-ia-segura.adapter';
+import { ExtraccionOpenAiAdapter } from './infrastructure/adapters/ia/openai.adapter';
+import { DecodificadorImagenAdapter } from './infrastructure/adapters/imagen/decodificador.adapter';
 import { EvaluacionS3UseCase, SolicitudEvaluacionInvalida } from './application/use-cases/contingencia-s3/evaluacion-s3.use-case';
 import { ErrorContingenciaS3 } from './domain/contingencia-s3/clave-contingencia';
 import { LectorContingenciaS3Adapter } from './infrastructure/adapters/contingencia-s3/lector-contingencia-s3.adapter';
@@ -30,13 +39,15 @@ import { LectorDocumentoLocalAdapter } from './infrastructure/adapters/lectura-l
 import { EvaluacionS3PostgresAdapter } from './infrastructure/adapters/persistence/postgres/evaluacion-s3.adapter';
 import { CifradorPiiS3 } from './infrastructure/contingencia-s3/cifrador-pii-s3';
 import {
-  BUCKET_EVALUACION_S3, EntradaTrabajadorInvalida, PREFIJO_EVALUACION_S3, exigeListado, interpretarEntrada, resumenEjecucion,
+  BUCKET_EVALUACION_S3, EntradaTrabajadorInvalida, PREFIJO_EVALUACION_S3, exigeListado, interpretarEntrada, resumenEjecucion, resumenRescate,
 } from './infrastructure/contingencia-s3/entrada-trabajador-s3';
 import { EvaluadorContenidoS3 } from './infrastructure/contingencia-s3/evaluador-contenido-s3';
 import { TrabajadorEvaluacionS3 } from './infrastructure/contingencia-s3/trabajador-evaluacion-s3';
 import { opcionesDataSource } from './infrastructure/persistence/postgres/opciones-datasource';
 
 const SEGUNDOS_ARRIENDO = 120;
+/** Un reclamo de rescate «en curso» más viejo que esto es de un proceso caído (supera el tiempo máximo de OpenAI con su reintento). */
+const SEGUNDOS_ABANDONO_RESCATE = 900;
 const rss = (): number => Math.round(process.memoryUsage().rss / 1048576);
 const ahora = (): string => new Date().toISOString();
 
@@ -49,15 +60,17 @@ async function principal(): Promise<void> {
   const lectorS3 = new LectorContingenciaS3Adapter(
     { habilitada: entrada.trabaja, region: entrada.region, bucket: BUCKET_EVALUACION_S3, prefijo: PREFIJO_EVALUACION_S3, maxObjetoBytes: entrada.maxObjetoBytes, maxKeys: 1000 },
     undefined, { log: () => undefined, warn: () => undefined });
-  const evaluador = entrada.trabaja
+  const procesa = entrada.comando === 'trabajar' || entrada.comando === 'reanudar';
+  const cifrador = entrada.clavePii ? CifradorPiiS3.desdeBase64(entrada.clavePii) : null;
+  const evaluador = procesa
     ? new EvaluadorContenidoS3(new LectorDocumentoLocalAdapter(), { maxPaginasTexto: 10, maxPaginasOcr: entrada.ocrMaxPaginas, ocrConcurrentes: entrada.ocrConcurrencia })
     : null;
-  const uc = new EvaluacionS3UseCase(lectorS3, repo, evaluador, entrada.clavePii ? CifradorPiiS3.desdeBase64(entrada.clavePii) : null, {
+  const uc = new EvaluacionS3UseCase(lectorS3, repo, evaluador, cifrador, {
     habilitada: entrada.trabaja, trabajadorEnProceso: true, bucket: BUCKET_EVALUACION_S3, prefijo: PREFIJO_EVALUACION_S3, tamanoPagina: 1000,
     loteVinculo: 500, lotePropagacion: 500, segundosArriendo: SEGUNDOS_ARRIENDO, concurrencia: entrada.concurrencia,
     memoriaMaxMb: entrada.memoriaMaxMb, maxObjetoBytes: entrada.maxObjetoBytes,
   });
-  const trabajador = new TrabajadorEvaluacionS3(repo, uc, { habilitado: entrada.trabaja, segundosArriendo: SEGUNDOS_ARRIENDO, bucket: BUCKET_EVALUACION_S3, autoReanudar: true });
+  const trabajador = new TrabajadorEvaluacionS3(repo, uc, { habilitado: procesa, segundosArriendo: SEGUNDOS_ARRIENDO, bucket: BUCKET_EVALUACION_S3, autoReanudar: true });
 
   let cerrando = false;
   const cerrar = async (codigo: number): Promise<never> => {
@@ -81,6 +94,26 @@ async function principal(): Promise<void> {
   if (entrada.comando === 'pausar') {
     console.log(`pausa solicitada: ${resumenEjecucion(await uc.pausar(entrada.ejecucionId!), rss())}`);
     return cerrar(0);
+  }
+
+  if (entrada.comando === 'rescatar-ia') {
+    const ej = await repo.obtener(entrada.ejecucionId!);
+    if (!ej) throw new EntradaTrabajadorInvalida('La ejecución indicada no existe en esta base');
+    if (exigeListado(ej)) throw new EntradaTrabajadorInvalida('La ejecución no terminó su inventario: el rescate solo corre sobre documentos ya evaluados');
+    // La configuración sale SOLO del entorno; la IA de rescate protegida vuelve a comprobar política y destino en cada llamada.
+    const config = new ConfigService({ ...process.env });
+    const ia = new LecturaRescateIaSeguraAdapter(config, new ExtraccionOpenAiAdapter(config, new DecodificadorImagenAdapter()));
+    const rescate = new RescateIaS3UseCase(lectorS3, repo, ia, uc, (numero) => cifrador!.hmacIdentificacion(numero), {
+      interruptores: interruptoresRescateIa(config), ambiente: process.env.SIPRA_AMBIENTE ?? '', ...entrada.rescate!,
+      segundosAbandono: SEGUNDOS_ABANDONO_RESCATE, lote: 50,
+    });
+    console.log(`${ahora()} rescate IA · inicio list=${ej.llamadasList} ${resumenRescate(await repo.resumenRescates(ej.id))}`);
+    const r = await rescate.ejecutar(ej.id, (x) => console.log(`${ahora()} rescate IA · examinados=${x.examinados} reclamados=${x.reclamados} llamadas=${x.llamadas} `
+      + `recuperados=${x.recuperados} parciales=${x.parciales} sin_datos=${x.sinDatos} fallidos=${x.fallidos} costo_usd=${x.costoUsd} rss_mb=${rss()}`));
+    const fin = await repo.obtener(ej.id);
+    console.log(`${ahora()} rescate IA · FINAL detenido_por=${r.detenidoPor ?? 'sin_candidatos'} omitidos=${JSON.stringify(r.omitidos)} `
+      + `carpetas_revalidadas=${r.carpetasRevalidadas} list=${fin?.llamadasList} ${resumenRescate(await repo.resumenRescates(ej.id))}`);
+    return cerrar(r.detenidoPor === 'sin_saldo' || r.detenidoPor === 'no_autorizado' || r.detenidoPor === 's3_no_disponible' ? 1 : 0);
   }
 
   // Trabajar o reanudar: solo ejecuciones cuyo inventario terminó (la nube no lista S3).

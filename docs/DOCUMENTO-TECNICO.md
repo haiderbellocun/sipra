@@ -2490,6 +2490,117 @@ La etapa final de la imagen de la API solo copia `dist`, `node_modules` y `packa
 - migrar el estado local a Cloud SQL (`contingencia_s3` más `historico.serving_*`);
 - crear los secretos y el Job, y hacer el traspaso PC → nube.
 
+### 7.41 Evaluación documental S3 · etapa de rescate con IA (opción B, apagada de fábrica)
+
+**Estado: implementada y probada en local; NO desplegada ni encendida.** Su uso con documentos reales del bucket exige una
+decisión institucional (ver «Política»).
+
+**Qué es.** Una etapa APARTE, `node dist/trabajador-evaluacion-s3.js rescatar-ia <id>`, que recorre los documentos ya
+evaluados por la ejecución y pide a la IA de rescate existente (§7.35, `LecturaRescateIaPort` con su segunda compuerta
+`LecturaRescateIaSeguraAdapter`) SOLO los campos que la lectura local no trajo. No cambia el pipeline principal
+(`evaluarDocumento` sigue 100 % local) ni la ejecución en curso. La misma etapa sirve para el histórico ya evaluado y,
+corrida de nuevo más tarde, para los documentos que se evalúen después.
+
+**Cuándo se llama a la IA** (dominio puro, `domain/contingencia-s3/rescate-ia-s3.ts` → `decidirRescateS3`):
+1. el tipo tiene esquema de rescate: `certificado_eps`, `rut_natural`, `rut_juridico`, `camara_comercio` o
+   `acta_inicio`. El tipo `rut` (persona no determinada) no se adivina;
+2. la política existente lo autoriza: `autorizarRescateIa` (general, interruptor del tipo y `dev` exacto);
+3. la validación del documento es `no_evaluable`. Un `cumple`, `no_cumple`, `requiere_revision` o `no_aplica` no se
+   reprocesa;
+4. el documento está `procesado` o `ilegible`, en PDF, PNG o JPEG (lo que el adaptador admite);
+5. faltan campos CENTRALES (`decidirRescateIa` con la suficiencia de la lectura local):
+   - EPS: estado de afiliación, fecha de expedición y documento del afiliado;
+   - acta: fecha de inicio (y la final, solo junto con ella);
+   - Cámara: estado de la matrícula y NIT;
+   - RUT: NIT.
+
+   Un dato que la lectura local SÍ leyó, aunque en otro formato, cuenta como leído y no se envía;
+6. recuperarlo cambiaría el resultado. Se simula con las MISMAS reglas de §7.39. Si la identidad de la práctica no está
+   demostrada o la práctica no tiene fechas, el documento seguiría `no_evaluable` y no se llama.
+
+**Qué se guarda.** La migración 34 crea la tabla nueva `contingencia_s3.rescates_ia`, con una fila por documento
+(llave primaria `objeto_id`). Registra:
+- el estado: `omitido` (con su motivo), `en_curso`, `recuperado`, `parcial`, `sin_datos`, `fallido` o `bloqueado`;
+- intentos y llamadas reales;
+- proveedor, modelo, tokens, costo y duración;
+- campos pedidos, recuperados y descartados (con su motivo);
+- datos normalizados por la validación determinística (`validarValorRescatado`): fechas ISO y estados canónicos;
+- el NIT solo como conteo y el documento solo como HMAC;
+- el sha256 del contenido enviado.
+
+No altera `objetos`, `carpetas`, `ejecuciones` ni `validaciones`. `sipra_app` tiene SELECT, INSERT y UPDATE, sin DELETE.
+
+**Cómo se usa en la validación** (`validarConRescate`): solo si la validación local es `no_evaluable` y el rescate es del
+MISMO contenido (sha256). Los datos recuperados llenan únicamente lo que faltaba; nunca sustituyen un valor leído. El
+resultado nunca es `cumple` ni `no_cumple`: queda como máximo en `requiere_revision`, con la regla informativa
+`datos_recuperados_ia`. La IA no aprueba, no rechaza y no decide autenticidad. Sus datos tampoco entran a la identidad de
+la carpeta (`decidirIdentidad`).
+
+**Reanudable, idempotente y acotado** (`RescateIaS3UseCase`):
+- el reclamo es atómico (`INSERT … ON CONFLICT … WHERE … RETURNING`): dos procesos nunca envían el mismo documento;
+- un rescate terminal no se repite;
+- un reclamo `en_curso` de un proceso caído se retoma a los 15 min;
+- como máximo `CONTINGENCIA_S3_RESCATE_IA_MAX_INTENTOS` (2) llamadas por documento;
+- concurrencia de 1 a 4 (2 por defecto);
+- tope de documentos por corrida (500 por defecto);
+- presupuesto acumulado en USD por ejecución, obligatorio;
+- un fallo del proveedor deja el documento `fallido` (reintentable si es transitorio) y la etapa CONTINÚA;
+- se detiene limpia ante falta de saldo, ritmo (429), S3 no disponible o compuerta cerrada. En esos casos no consume
+  intentos si no hubo llamada;
+- no lista S3 (`llamadas_list` no cambia), no crea ejecuciones, no toca el arriendo ni escribe en `ejecuciones`;
+- solo hace GetObject de los candidatos.
+
+**Logs.** Solo conteos, motivos, llamadas y costo. Nunca nombres de archivo, cédulas, nombres, valores recuperados ni
+texto.
+
+**Configuración del trabajador** (fallo cerrado; los mensajes nombran variables, nunca valores):
+- `CONTINGENCIA_S3_RESCATE_IA_HABILITADO=true`;
+- `CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO=true`;
+- `IA_RESCATE_HABILITADO=true` y al menos un `IA_RESCATE_EPS|RUT|CAMARA|ACTA`;
+- `OPENAI_API_KEY` desde Secret Manager;
+- `CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD`, entre 0 y 1000;
+- opcionales: `..._CONCURRENCIA`, `..._MAX_DOCUMENTOS` y `..._MAX_INTENTOS`.
+
+`trabajar` no lee ni exige nada de esto.
+
+**Política.** Los documentos del bucket son REALES. §7.35 solo permite el rescate de tipos sensibles en `dev` y con datos
+SINTÉTICOS, y §7.38 declaró la lectura S3 «100 % local». Por eso existe la variable de autorización explícita: encender
+la etapa exige una decisión institucional sobre el envío de documentos reales (EPS, RUT, Cámara, actas) a OpenAI. El
+código no la presupone.
+
+**Despliegue (cuando se autorice), en este orden:**
+1. migración 34 en Cloud SQL. Crea una tabla nueva; las llaves foráneas toman un bloqueo breve sobre `objetos` y
+   `ejecuciones`;
+2. redesplegar la imagen del trabajador principal. Con la imagen anterior, su validación ignoraría los rescates y
+   podría devolver un documento a `no_evaluable`;
+3. correr `rescatar-ia` como ejecución aparte del Job, por ejemplo con un `maxDocumentos` pequeño primero;
+4. de preferencia, después de que la ejecución principal termine la resolución (etapa 3): la identidad consolidada
+   habilita más documentos.
+
+Si la migración 34 todavía no existe en la base, la validación funciona como antes: ante el error `42P01` se valida sin
+rescate.
+
+**Hallazgo previo, más barato que la IA.** En la copia local (55.872 documentos), unos 22.500 certificados de EPS tienen
+la fecha de expedición LEÍDA localmente en formato no ISO («15 de marzo de 2022», `DD/MM/AAAA`). La regla de vigencia
+la ve como ausente (`SIN_FECHA_DE_EXPEDICION`). Normalizarla con `fechaIsoDe` haría evaluables esos documentos sin costo.
+El rescate NO los envía: cuentan como leídos. Corregirlo es un cambio aparte de la validación (versión `validacion/2`),
+todavía no hecho.
+
+**Pruebas:**
+- `test/rescate-ia-s3.spec.ts`: 33 pruebas que cubren decisión, valores, validación, caso de uso con dobles, PII,
+  concurrencia, presupuesto, reinicio y entrada del trabajador;
+- `test/rescate-compuertas.spec.ts`: compuerta estructural ampliada de forma explícita;
+- `test:pg:evaluacion-s3`, contra PostgreSQL real efímero:
+  - migración 34 de subida y reversión, y permisos;
+  - una sola llamada;
+  - registro técnico;
+  - `requiere_revision` con la regla informativa;
+  - la ejecución no cambió (`llamadas_list`, GET, evaluados, estado y punto de control);
+  - una segunda corrida sin llamadas;
+  - reclamo concurrente único;
+  - tope de intentos;
+  - ningún dato personal en `rescates_ia`.
+
 ---
 
 ## 8. Cumplimiento normativo
@@ -4432,6 +4543,28 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.64.0 — 1 de diciembre de 2026
+
+- Evaluación documental S3: nueva etapa APARTE de rescate con IA (§7.41, opción B), apagada de fábrica y sin desplegar.
+  - Comando `rescatar-ia <id>` del trabajador compilado.
+  - Llama a la IA de rescate existente (§7.35) SOLO para documentos `no_evaluable` de EPS, RUT, Cámara o acta.
+  - Solo pide los campos centrales que la lectura local no trajo, y solo si recuperarlos cambiaría la validación.
+  - Resultado máximo: `requiere_revision`; nunca aprueba ni rechaza.
+  - Reanudable e idempotente, con reclamo atómico, tope de intentos, concurrencia, presupuesto en USD y tope por corrida.
+  - No lista S3, no crea ejecuciones y no toca la ejecución ni su punto de control.
+- Migración 34 (`1756000034000-EvaluacionS3RescateIa`): tabla nueva `contingencia_s3.rescates_ia`; no altera tablas
+  existentes. `verificar-migraciones` y `test:pg:evaluacion-s3` la incluyen.
+- `datosParaValidar` incorpora el rescate aplicable (mismo sha256); sin la tabla, valida como antes.
+- Encenderla exige `CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO=true`: los documentos son reales y §7.35 solo
+  admite rescate sensible con datos sintéticos (decisión institucional pendiente).
+- Hallazgo documentado: unos 22.500 EPS de la copia local tienen la fecha de expedición leída en formato no ISO, y la
+  vigencia queda `no_evaluable`. Se corrige localmente sin IA; queda pendiente.
+- Verificación:
+  - `npm test` (API): 153 suites y 3.900 pruebas;
+  - `lint`, `build` (API y web), `test:web` (643), `test:aislamiento` (10/10) y `verificar:secretos`: en verde;
+  - `verificar:migraciones`: TODO OK (deudas heredadas sin cambio);
+  - `test:pg:evaluacion-s3`: TODO EN VERDE, contra PostgreSQL efímero.
 
 ### 0.63.2 — 30 de noviembre de 2026
 

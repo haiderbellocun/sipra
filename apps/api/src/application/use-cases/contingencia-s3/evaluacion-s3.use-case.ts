@@ -11,7 +11,8 @@ import type {
   MetricasLote, ObjetoDescubierto, ResultadoEvaluacionDocumento,
 } from '../../../domain/ports/out/evaluacion-s3.port';
 import type { LectorContingenciaS3Port, PaginaContingenciaS3 } from '../../../domain/ports/out/lector-contingencia-s3.port';
-import { VERSION_VALIDACION, validarDocumento } from '../../../domain/contingencia-s3/validacion-historica-s3';
+import { VERSION_VALIDACION } from '../../../domain/contingencia-s3/validacion-historica-s3';
+import { validarConRescate } from '../../../domain/contingencia-s3/rescate-ia-s3';
 import type { ResultadoValidacionParaGuardar } from '../../../domain/ports/out/evaluacion-s3.port';
 import { clasificarDocumentoArl, analizarCertificadoArl } from '../../../domain/services/clasificacion-documental-arl.domain-service';
 import { clasificarDocumentoEps } from '../../../domain/services/clasificacion-documental-eps.domain-service';
@@ -544,7 +545,8 @@ export class EvaluacionS3UseCase {
     for (const c of await this.repo.datosParaValidar(carpetaIds)) {
       for (const doc of c.documentos) {
         try {
-          const r = validarDocumento(doc, { practica: c.practica, identidad: c.identidad, diasVigenciaEps: this.diasEps });
+          // Con datos recuperados por IA (§7.41) solo si el documento era no_evaluable; nunca queda «cumple» ni «no_cumple».
+          const r = validarConRescate(doc, { practica: c.practica, identidad: c.identidad, diasVigenciaEps: this.diasEps });
           resultados.push({ objetoId: doc.id, estado: r.estado, reglas: r.reglas });
         } catch {
           resultados.push({ objetoId: doc.id, estado: 'error', reglas: [] });
@@ -617,7 +619,7 @@ export class EvaluacionS3UseCase {
   }
 }
 
-async function enParalelo<T>(items: T[], limite: number, f: (x: T) => Promise<void>): Promise<void> {
+export async function enParalelo<T>(items: T[], limite: number, f: (x: T) => Promise<void>): Promise<void> {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(limite, items.length) }, async () => {
     while (i < items.length) { const x = items[i++]; await f(x); }

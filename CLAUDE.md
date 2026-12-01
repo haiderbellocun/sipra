@@ -55,7 +55,7 @@ Estas no son convenciones: si se rompen, el lint o la base fallan.
   relajar esa comprobación ni declarar un catálogo `completo` sin el archivo
   oficial: el ingestor lo verifica y falla.
 - **La cola en proceso está prohibida** en `pre` y `prod`; allí va Cloud Tasks.
-- **Evaluación documental S3 (§7.37–7.40): S3 solo lectura y solo en `dev`.** `AWS_S3_CONTINGENCIA_ENABLED=true` fuera de
+- **Evaluación documental S3 (§7.37–7.41): S3 solo lectura y solo en `dev`.** `AWS_S3_CONTINGENCIA_ENABLED=true` fuera de
   `dev` impide el arranque. Únicamente ListObjectsV2, HeadObject y GetObject sobre
   `new-docs-practicas/docs/` (el prefijo se valida también en aplicación; `@aws-sdk/*` prohibido en dominio y aplicación).
   Credenciales por la cadena estándar del SDK (perfil local de solo lectura; en la nube, llaves de un usuario IAM dedicado
@@ -67,6 +67,10 @@ Estas no son convenciones: si se rompen, el lint o la base fallan.
   trabajador en proceso solo en `dev`; el estable es la CLI `s3:evaluacion` (PC). Para la nube existe
   `dist/trabajador-evaluacion-s3.js` (Cloud Run Job, §7.40): solo `trabajar`/`estado`/`reanudar`/`pausar`, nunca crea
   ejecuciones ni lista S3. Está preparado y probado en local, sin desplegar. Ni keys, ni nombres de archivo, ni cédulas en logs.
+  **Rescate con IA (§7.41):** única excepción a «jamás IA externa», en una etapa APARTE (`rescatar-ia <id>`), apagada de fábrica y
+  sujeta a `CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO` (decisión institucional: los documentos son reales). Usa la
+  política y la compuerta de §7.35, solo para documentos `no_evaluable` cuyo dato faltante cambiaría el resultado; máximo
+  `requiere_revision`, nunca aprueba ni rechaza; no toca la ejecución ni `llamadas_list`. No relajar estas condiciones.
 
 ## Validación del certificado de EPS (programa por fases, 0–6)
 
@@ -143,7 +147,7 @@ GitHub Actions.
 
 ```bash
 npm run lint                  # API y web: 0 advertencias
-npm test                      # API: 152 suites, 3.866 pruebas (en equipos con poca RAM: npm run test --workspace=@sipra/api -- --maxWorkers=2)
+npm test                      # API: 153 suites, 3.900 pruebas (en equipos con poca RAM: npm run test --workspace=@sipra/api -- --maxWorkers=2)
 npm run test:web              # frontend (node --test + esbuild) y typecheck de sus pruebas
 npm run test:aislamiento      # condición de despliegue
 npm run build                 # API y web
