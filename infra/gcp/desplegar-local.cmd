@@ -17,13 +17,15 @@ rem   infra\gcp\desplegar-local.cmd evaluacion-s3
 rem   infra\gcp\desplegar-local.cmd evaluacion-s3-estado
 rem   infra\gcp\desplegar-local.cmd evaluacion-s3-reanudar <id-ejecucion>
 rem   infra\gcp\desplegar-local.cmd evaluacion-s3-trabajar
+rem   infra\gcp\desplegar-local.cmd evaluacion-s3-rescatar-ia <id-ejecucion>
 rem   infra\gcp\desplegar-local.cmd api
 rem   infra\gcp\desplegar-local.cmd web
 rem   infra\gcp\desplegar-local.cmd comprobar
 rem
 rem Lo que este guion NUNCA hace: usar Cloud Build; llamar permisos.sh; tocar el IAM del proyecto;
 rem crear, regenerar ni leer secretos (solo comprueba que EXISTEN); poner contraseñas en argumentos;
-rem crear una evaluación S3 nueva ni listar S3 (el Job solo admite trabajar/estado/reanudar/pausar).
+rem crear una evaluación S3 nueva ni listar S3 (el Job solo admite trabajar/estado/reanudar/pausar);
+rem encender la IA de rescate en el Job principal (la etapa de rescate usa un Job APARTE, §7.41).
 rem
 rem Todos los valores se pueden sobrescribir con variables de entorno ANTES de llamar al guion, p. ej.:
 rem   set SIPRA_ETIQUETA=0123456789ab & infra\gcp\desplegar-local.cmd api
@@ -50,6 +52,8 @@ if not defined SECRETO_JWT        set "SECRETO_JWT=sipra-jwt"
 if not defined SECRETO_CLAVE_PII  set "SECRETO_CLAVE_PII=sipra-contingencia-s3-pii"
 if not defined SECRETO_AWS_ID     set "SECRETO_AWS_ID=sipra-aws-access-key-id"
 if not defined SECRETO_AWS_CLAVE  set "SECRETO_AWS_CLAVE=sipra-aws-secret-access-key"
+rem Solo lo usa la etapa evaluacion-s3-rescatar-ia (Job aparte); el procesamiento normal no lo exige.
+if not defined SECRETO_OPENAI     set "SECRETO_OPENAI=sipra-openai-api-key"
 
 rem ── Identidad de ejecución (patrón ProySocial: cuenta de cómputo por defecto, sin tocar IAM) ──
 if not defined SA                 set "SA=806151784585-compute@developer.gserviceaccount.com"
@@ -58,6 +62,7 @@ rem ── Nombres de recursos ────────────────�
 set "REGISTRO=%REGION%-docker.pkg.dev/%PROYECTO%/%REPOSITORIO%"
 set "JOB_MIGRA=sipra-migraciones-%AMBIENTE%"
 set "JOB_S3=sipra-evaluacion-s3-%AMBIENTE%"
+set "JOB_S3_RESCATE=sipra-evaluacion-s3-rescate-ia-%AMBIENTE%"
 set "SERVICIO_API=sipra-api-%AMBIENTE%"
 set "SERVICIO_WEB=sipra-web-%AMBIENTE%"
 if not defined BUCKET_DOCS set "BUCKET_DOCS=it-fab-contenido-edu-3-sipra-dev-docs"
@@ -85,6 +90,7 @@ if /i "%ETAPA%"=="evaluacion-s3"          goto :evaluacion_s3
 if /i "%ETAPA%"=="evaluacion-s3-estado"   goto :evaluacion_s3_estado
 if /i "%ETAPA%"=="evaluacion-s3-reanudar" goto :evaluacion_s3_reanudar
 if /i "%ETAPA%"=="evaluacion-s3-trabajar" goto :evaluacion_s3_trabajar
+if /i "%ETAPA%"=="evaluacion-s3-rescatar-ia" goto :evaluacion_s3_rescatar_ia
 if /i "%ETAPA%"=="api"                    goto :api
 if /i "%ETAPA%"=="web"                    goto :web
 if /i "%ETAPA%"=="comprobar"              goto :comprobar
@@ -106,6 +112,24 @@ echo    5. evaluacion-s3             despliega el Job %JOB_S3% con %USUARIO_APP%
 echo       evaluacion-s3-estado      ejecuta el Job solo con «estado» (solo lectura)
 echo       evaluacion-s3-reanudar ID primer arranque: reanuda la ejecución migrada (pausada)
 echo       evaluacion-s3-trabajar    ejecución normal («trabajar») tras un timeout o reintentos agotados
+echo       evaluacion-s3-rescatar-ia ID
+echo                                 rescate con IA (§7.41) en el Job APARTE %JOB_S3_RESCATE%:
+echo                                 despliega ese Job y lo ejecuta con «rescatar-ia ID» (espera a que termine).
+echo                                 No crea evaluaciones S3, no lista S3 y no cambia el Job %JOB_S3%.
+echo                                 Exige el secreto %SECRETO_OPENAI% y, ANTES de llamar al guion:
+echo                                   CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO=true  (exacto)
+echo                                   CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD=n            (USD, mayor que 0 y hasta 1000)
+echo                                   IA_RESCATE_EPS / _RUT / _CAMARA / _ACTA = true o false   (al menos uno true)
+echo                                 Opcionales: CONTINGENCIA_S3_RESCATE_IA_MAX_DOCUMENTOS ^(500^),
+echo                                   CONTINGENCIA_S3_RESCATE_IA_CONCURRENCIA ^(2; 1-4^), CONTINGENCIA_S3_RESCATE_IA_MAX_INTENTOS ^(2; 1-3^)
+echo                                 Primera prueba, p. ej.:
+echo                                   set CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO=true
+echo                                   set CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD=1
+echo                                   set CONTINGENCIA_S3_RESCATE_IA_MAX_DOCUMENTOS=10
+echo                                   set CONTINGENCIA_S3_RESCATE_IA_CONCURRENCIA=1
+echo                                   set CONTINGENCIA_S3_RESCATE_IA_MAX_INTENTOS=1
+echo                                   set IA_RESCATE_EPS=true
+echo                                   infra\gcp\desplegar-local.cmd evaluacion-s3-rescatar-ia ^<id-ejecucion^>
 echo    6. api                       servicio %SERVICIO_API% (contingencia S3 apagada; sin secretos AWS)
 echo    7. web                       servicio %SERVICIO_WEB%
 echo    8. comprobar                 salud y estado posterior
@@ -143,6 +167,8 @@ echo   Secretos (solo existencia, con gcloud secrets describe):
 for %%s in (%SECRETO_DB_APP% %SECRETO_DB_MIGRA% %SECRETO_JWT% %SECRETO_CLAVE_PII% %SECRETO_AWS_ID% %SECRETO_AWS_CLAVE%) do (
   call :existe_secreto %%s && (echo   ✓ secreto %%s) || (echo   ✗ falta el secreto %%s & set /a FALTAS+=1)
 )
+rem Informativo: el secreto de OpenAI solo lo exige la etapa de rescate; su ausencia no bloquea nada más.
+call :existe_secreto %SECRETO_OPENAI% && (echo   ✓ secreto %SECRETO_OPENAI% ^(solo rescate IA^)) || echo   AVISO: no existe %SECRETO_OPENAI% ^(solo lo exige evaluacion-s3-rescatar-ia^)
 echo.
 call :cuenta_servicio || set /a FALTAS+=1
 echo   Cuenta de servicio de ejecución ^(Jobs y API^): !SA!
@@ -240,6 +266,72 @@ call gcloud run jobs execute %JOB_S3% --project=%PROYECTO% --region=%REGION% --a
 echo   ✓ ejecución lanzada (asíncrona)
 goto :fin_ok
 
+:evaluacion_s3_rescatar_ia
+rem Rescate con IA (§7.41) en un Job APARTE. El Job principal %JOB_S3% no se toca: ni su imagen, ni sus variables,
+rem ni sus secretos. Fallo cerrado: toda validación ocurre ANTES de cualquier llamada a gcloud. Los valores se leen
+rem del entorno dentro de PowerShell (nunca se interpolan en un comando) y solo se admiten formatos sin comas.
+set "ID_EJECUCION=%~2"
+if not defined ID_EJECUCION (echo   ✗ Indique el id de la ejecución: evaluacion-s3-rescatar-ia ^<id^> & goto :fin_error)
+call :coincide ID_EJECUCION "\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z" || (echo   ✗ El id de la ejecución debe ser un UUID. & goto :fin_error)
+call :coincide CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO "\Atrue\z" || (echo   ✗ Los documentos son reales: declare CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO=true ^(exacto^) solo con la autorización institucional. & goto :fin_error)
+if not defined CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD (echo   ✗ Falta CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD ^(presupuesto en USD, obligatorio^). & goto :fin_error)
+call :coincide CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD "\A[0-9]{1,4}(\.[0-9]{1,4})?\z" || (echo   ✗ CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD debe ser un número en USD ^(p. ej. 1 o 2.5^). & goto :fin_error)
+powershell -NoProfile -NonInteractive -Command "$v = [double]$env:CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD; if ($v -gt 0 -and $v -le 1000) { exit 0 } else { exit 1 }" >nul 2>&1 || (echo   ✗ CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD debe ser mayor que 0 y hasta 1000. & goto :fin_error)
+for %%v in (CONTINGENCIA_S3_RESCATE_IA_MAX_DOCUMENTOS CONTINGENCIA_S3_RESCATE_IA_CONCURRENCIA CONTINGENCIA_S3_RESCATE_IA_MAX_INTENTOS) do (
+  if defined %%v call :coincide %%v "\A[0-9]{1,6}\z" || (echo   ✗ %%v debe ser un entero. & goto :fin_error)
+)
+set /a TIPOS_RESCATE=0
+for %%v in (IA_RESCATE_EPS IA_RESCATE_RUT IA_RESCATE_CAMARA IA_RESCATE_ACTA) do (
+  if not defined %%v set "%%v=false"
+  call :coincide %%v "\A(true|false)\z" || (echo   ✗ %%v debe ser exactamente true o false. & goto :fin_error)
+  call :coincide %%v "\Atrue\z" && set /a TIPOS_RESCATE+=1
+)
+if !TIPOS_RESCATE! equ 0 (echo   ✗ Encienda al menos un tipo: IA_RESCATE_EPS, IA_RESCATE_RUT, IA_RESCATE_CAMARA o IA_RESCATE_ACTA = true. & goto :fin_error)
+
+call :imagen_publicada %IMAGEN_API% || goto :fin_error
+for %%s in (%SECRETO_DB_APP% %SECRETO_CLAVE_PII% %SECRETO_AWS_ID% %SECRETO_AWS_CLAVE% %SECRETO_OPENAI%) do (
+  call :existe_secreto %%s || (echo   ✗ falta el secreto %%s & goto :fin_error)
+)
+call :cuenta_servicio || goto :fin_error
+
+rem Los interruptores generales se encienden SOLO aquí, en el Job aparte, tras pasar todas las validaciones.
+set "ENV_RESCATE=CONTINGENCIA_S3_RESCATE_IA_HABILITADO=true,CONTINGENCIA_S3_RESCATE_IA_DATOS_REALES_AUTORIZADO=true,IA_RESCATE_HABILITADO=true"
+set "ENV_RESCATE=!ENV_RESCATE!,IA_RESCATE_EPS=!IA_RESCATE_EPS!,IA_RESCATE_RUT=!IA_RESCATE_RUT!,IA_RESCATE_CAMARA=!IA_RESCATE_CAMARA!,IA_RESCATE_ACTA=!IA_RESCATE_ACTA!"
+set "ENV_RESCATE=!ENV_RESCATE!,CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD=!CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD!"
+for %%v in (CONTINGENCIA_S3_RESCATE_IA_MAX_DOCUMENTOS CONTINGENCIA_S3_RESCATE_IA_CONCURRENCIA CONTINGENCIA_S3_RESCATE_IA_MAX_INTENTOS) do (
+  if defined %%v set "ENV_RESCATE=!ENV_RESCATE!,%%v=!%%v!"
+)
+
+rem Solo lectura: la imagen del Job principal. Con una imagen anterior a la etapa, su revalidación ignoraría los rescates.
+set "IMAGEN_PRINCIPAL="
+for /f "delims=" %%i in ('gcloud run jobs describe %JOB_S3% --project^=%PROYECTO% --region^=%REGION% --format^="value(spec.template.spec.template.spec.containers[0].image)" 2^>nul') do set "IMAGEN_PRINCIPAL=%%i"
+
+echo.
+echo ▸ Rescate con IA (§7.41) · Job APARTE %JOB_S3_RESCATE% · ejecución %ID_EJECUCION%
+echo   Comando: node --max-old-space-size=3072 dist/trabajador-evaluacion-s3.js rescatar-ia %ID_EJECUCION%
+echo   Imagen %IMAGEN_API% · 1 tarea · 2 vCPU · 4 GiB · timeout 24 h · SIN reintentos · %USUARIO_APP%
+echo   Tipos: EPS=!IA_RESCATE_EPS! RUT=!IA_RESCATE_RUT! Cámara=!IA_RESCATE_CAMARA! Acta=!IA_RESCATE_ACTA!
+echo   Presupuesto USD=!CONTINGENCIA_S3_RESCATE_IA_PRESUPUESTO_USD! · máx. documentos=!CONTINGENCIA_S3_RESCATE_IA_MAX_DOCUMENTOS! · concurrencia=!CONTINGENCIA_S3_RESCATE_IA_CONCURRENCIA! · máx. intentos=!CONTINGENCIA_S3_RESCATE_IA_MAX_INTENTOS!   ^(vacío = valor por defecto del trabajador^)
+echo   OPENAI_API_KEY desde el secreto %SECRETO_OPENAI% ^(su valor nunca se lee ni se imprime^)
+echo   No crea evaluaciones S3, no lista S3, no toma el arriendo ni cambia el Job %JOB_S3%.
+if not defined IMAGEN_PRINCIPAL echo   AVISO: no se pudo leer la imagen del Job %JOB_S3%.
+if defined IMAGEN_PRINCIPAL if /i not "!IMAGEN_PRINCIPAL!"=="%IMAGEN_API%" (
+  echo   AVISO: el Job %JOB_S3% usa otra imagen ^(!IMAGEN_PRINCIPAL!^). Si es anterior a la etapa de rescate, al
+  echo          revalidar una carpeta ignoraría los datos rescatados ^(quedan guardados y se aplican con la imagen nueva^).
+)
+call :confirmar_texto "%ID_EJECUCION%" "Escriba el id de la ejecución para confirmar el envío a OpenAI" || goto :fin_error
+call gcloud run jobs deploy %JOB_S3_RESCATE% --project=%PROYECTO% --region=%REGION% --image=%IMAGEN_API% ^
+  --command=node --args=%ARGS_S3%,rescatar-ia,%ID_EJECUCION% ^
+  --service-account=%SA% --set-cloudsql-instances=%CONEXION_SQL% ^
+  --tasks=1 --parallelism=1 --cpu=2 --memory=4Gi --task-timeout=24h --max-retries=0 ^
+  --set-env-vars=NODE_ENV=production,SIPRA_AMBIENTE=%AMBIENTE%,DB_SOCKET_PATH=/cloudsql/%CONEXION_SQL%,DB_USER=%USUARIO_APP%,DB_NAME=%BASE%,AWS_S3_CONTINGENCIA_ENABLED=true,CONTINGENCIA_S3_BASE_REMOTA_CONFIRMADA=true,AWS_S3_REGION=us-east-1,DOTENV_CONFIG_QUIET=true,!ENV_RESCATE! ^
+  --set-secrets=DB_PASSWORD=%SECRETO_DB_APP%:latest,CONTINGENCIA_S3_CLAVE_PII=%SECRETO_CLAVE_PII%:latest,AWS_ACCESS_KEY_ID=%SECRETO_AWS_ID%:latest,AWS_SECRET_ACCESS_KEY=%SECRETO_AWS_CLAVE%:latest,OPENAI_API_KEY=%SECRETO_OPENAI%:latest ^
+  --quiet || goto :fin_error
+echo   ✓ Job %JOB_S3_RESCATE% desplegado. Ejecutando y esperando el resultado...
+call gcloud run jobs execute %JOB_S3_RESCATE% --project=%PROYECTO% --region=%REGION% --wait --quiet || (echo   ✗ El rescate terminó con error ^(revise en Cloud Logging detenido_por y los conteos^). & goto :fin_error)
+echo   ✓ Rescate terminado. Revise en Cloud Logging la línea «rescate IA · FINAL» ^(list= debe ser igual al del inicio^).
+goto :fin_ok
+
 rem ═══════════════════════════════════════════════════════════════════════════
 :api
 call :imagen_publicada %IMAGEN_API% || goto :fin_error
@@ -330,6 +422,12 @@ exit /b 0
 :existe_secreto
 rem Solo comprueba que el secreto EXISTE; jamás lee ni imprime su valor.
 call gcloud secrets describe %~1 --project=%PROYECTO% >nul 2>&1
+exit /b %errorlevel%
+
+:coincide
+rem %1 = NOMBRE de una variable de entorno; %2 = expresión regular .NET (sin acento circunflejo: CALL lo duplica).
+rem El valor lo lee PowerShell del entorno: nunca se interpola en el comando ni se imprime.
+powershell -NoProfile -NonInteractive -Command "if ([string][Environment]::GetEnvironmentVariable('%~1') -cmatch '%~2') { exit 0 } else { exit 1 }" >nul 2>&1
 exit /b %errorlevel%
 
 :imagen_publicada
