@@ -62,13 +62,24 @@ async function principal(): Promise<void> {
     undefined, { log: () => undefined, warn: () => undefined });
   const procesa = entrada.comando === 'trabajar' || entrada.comando === 'reanudar';
   const cifrador = entrada.clavePii ? CifradorPiiS3.desdeBase64(entrada.clavePii) : null;
+  // Pools EXPLÍCITOS (P2): trabajadores Tesseract independientes e hilos pdf.js con afinidad por documento. Con 1 y 1 el
+  // lector se comporta como el histórico (un motor y un hilo).
   const evaluador = procesa
-    ? new EvaluadorContenidoS3(new LectorDocumentoLocalAdapter(), { maxPaginasTexto: 10, maxPaginasOcr: entrada.ocrMaxPaginas, ocrConcurrentes: entrada.ocrConcurrencia })
+    ? new EvaluadorContenidoS3(
+      new LectorDocumentoLocalAdapter(undefined, { ocrTrabajadores: entrada.ocrTrabajadores, pdfTrabajadores: entrada.pdfTrabajadores }),
+      { maxPaginasTexto: 10, maxPaginasOcr: entrada.ocrMaxPaginas, ocrConcurrentes: entrada.ocrConcurrencia },
+    )
     : null;
+  if (procesa) {
+    console.log(`${ahora()} lectura · concurrencia=${entrada.concurrencia} ocr_concurrencia=${entrada.ocrConcurrencia} ocr_workers=${entrada.ocrTrabajadores} `
+      + `pdf_workers=${entrada.pdfTrabajadores} factor_lote=${entrada.factorLote} metricas_detalle=${entrada.metricasDetalle}`);
+  }
   const uc = new EvaluacionS3UseCase(lectorS3, repo, evaluador, cifrador, {
     habilitada: entrada.trabaja, trabajadorEnProceso: true, bucket: BUCKET_EVALUACION_S3, prefijo: PREFIJO_EVALUACION_S3, tamanoPagina: 1000,
     loteVinculo: 500, lotePropagacion: 500, segundosArriendo: SEGUNDOS_ARRIENDO, concurrencia: entrada.concurrencia,
-    memoriaMaxMb: entrada.memoriaMaxMb, maxObjetoBytes: entrada.maxObjetoBytes,
+    memoriaMaxMb: entrada.memoriaMaxMb, maxObjetoBytes: entrada.maxObjetoBytes, factorLote: entrada.factorLote,
+    // P1: una línea `metricas_s3` por lote (sin texto ni PII); por documento solo con CONTINGENCIA_S3_METRICAS_DETALLE=true.
+    alMedir: (linea) => console.log(`${ahora()} ${linea}`), metricasDetalle: entrada.metricasDetalle,
   });
   const trabajador = new TrabajadorEvaluacionS3(repo, uc, { habilitado: procesa, segundosArriendo: SEGUNDOS_ARRIENDO, bucket: BUCKET_EVALUACION_S3, autoReanudar: true });
 

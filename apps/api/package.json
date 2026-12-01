@@ -22,6 +22,7 @@
     "test:cov": "jest --coverage",
     "lectura:benchmark": "ts-node --transpile-only herramientas/benchmark-lectura-local.ts",
     "lectura:benchmark:concurrente": "ts-node --transpile-only herramientas/benchmark-lectura-concurrente.ts",
+    "benchmark:evaluacion-s3": "node --max-old-space-size=3072 -r ts-node/register/transpile-only herramientas/benchmark-evaluacion-s3.ts",
     "verificar:migraciones": "ts-node --transpile-only herramientas/verificar-migraciones.ts",
     "carga:mesa": "ts-node --transpile-only herramientas/carga-mesa-pg.ts",
     "piloto:evaluar": "ts-node --transpile-only herramientas/evaluar-piloto-eps.ts",

@@ -8,7 +8,7 @@ import { CajaTexto } from '../../../domain/ports/out/geometria-documento.port';
 import { ampliarImagen, girarImagen, mejorarParaOcr } from './imagen-local';
 import { Semaforo, conTiempoLimite } from './semaforo';
 
-interface TrabajadorOcr {
+export interface TrabajadorOcr {
   setParameters(parametros: Record<string, string>): Promise<unknown>;
   recognize(
     imagen: Buffer, opciones?: Record<string, unknown>, salida?: Record<string, unknown>,
@@ -27,6 +27,12 @@ interface ModuloTesseract {
 const CONFIANZA_SUFICIENTE = 70;
 const CARACTERES_SUFICIENTES = 60;
 const INACTIVIDAD_MS = 60_000;
+
+/** Conteo opcional del costo de UNA lectura (instrumentación de rendimiento): solo cantidades, nunca texto. */
+export interface MedicionOcr {
+  intentos: number;
+  rotaciones: number;
+}
 
 /**
  * Directorio con el modelo de idioma EMPAQUETADO (`@tesseract.js-data/spa`).
@@ -51,12 +57,17 @@ export class OcrTesseractMotor {
   private inactividad: NodeJS.Timeout | null = null;
   private readonly semaforo: Semaforo;
 
-  constructor(maxConcurrentes = 1) {
+  /** `crear` solo existe para las pruebas (trabajador falso); en ejecución se arranca tesseract.js con el modelo empaquetado. */
+  constructor(maxConcurrentes = 1, private readonly crear?: () => Promise<TrabajadorOcr>) {
     this.semaforo = new Semaforo(maxConcurrentes);
   }
 
   private async obtener(): Promise<TrabajadorOcr> {
     if (this.trabajador) return this.trabajador;
+    if (this.crear) {
+      this.trabajador = await this.crear();
+      return this.trabajador;
+    }
     const langPath = directorioDatosIdioma();
     if (!existsSync(join(langPath, 'spa.traineddata.gz'))) {
       throw new Error('No está el modelo de idioma local del OCR; no se descarga en ejecución');
@@ -143,27 +154,36 @@ export class OcrTesseractMotor {
    * contraste mejorado y los giros de 90°, 180° y 270°, y se queda con la mejor.
    */
   async reconocer(
-    png: Buffer, pagina: number | null, limites: LimitesLecturaLocal, variante: VarianteOcr = 'automatica',
+    png: Buffer, pagina: number | null, limites: LimitesLecturaLocal, variante: VarianteOcr = 'automatica', medicion?: MedicionOcr,
   ): Promise<ResultadoOcrPagina> {
+    const contar = (giro: number): void => {
+      if (!medicion) return;
+      medicion.intentos += 1;
+      if (giro) medicion.rotaciones += 1;
+    };
     return this.semaforo.ejecutar(async () => {
       try {
         // Variantes de UNA sola pasada: las pide quien ya vio que la automática no alcanzó (ver LecturaLocalEpsService).
-        if (variante === 'bloque') return { pagina, ...(await this.leer(png, limites, '6')), giro: 0 };
+        if (variante === 'bloque') { contar(0); return { pagina, ...(await this.leer(png, limites, '6')), giro: 0 }; }
         if (variante === 'reforzada') {
           const grande = await ampliarImagen(await mejorarParaOcr(png), 1.5, limites.maxPixeles * 2);
+          contar(0);
           return { pagina, ...(await this.leer(grande, limites, '4')), giro: 0 };
         }
         const intentos: Array<{ texto: string; confianza: number; giro: number }> = [];
         const util = (r: { texto: string; confianza: number }): boolean =>
           r.confianza >= CONFIANZA_SUFICIENTE && r.texto.replace(/\s+/g, '').length >= CARACTERES_SUFICIENTES;
 
+        contar(0);
         const primero = await this.leer(png, limites);
         intentos.push({ ...primero, giro: 0 });
         if (!util(primero)) {
           const mejorada = await mejorarParaOcr(png);
+          contar(0);
           intentos.push({ ...(await this.leer(mejorada, limites)), giro: 0 });
           for (const giro of [90, 180, 270] as const) {
             if (intentos.some((i) => util(i))) break;
+            contar(giro);
             intentos.push({ ...(await this.leer(await girarImagen(mejorada, giro), limites)), giro });
           }
         }

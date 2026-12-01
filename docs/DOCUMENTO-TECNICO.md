@@ -2490,6 +2490,83 @@ La etapa final de la imagen de la API solo copia `dist`, `node_modules` y `packa
 - migrar el estado local a Cloud SQL (`contingencia_s3` más `historico.serving_*`);
 - crear los secretos y el Job, y hacer el traspaso PC → nube.
 
+#### 7.40.1 Rendimiento: instrumentación (P1) y paralelismo real (P2)
+
+**Diagnóstico.** El Job usaba en la práctica UN trabajador Tesseract y UN hilo pdf.js:
+- el trabajador construía el lector sin configuración, así que `OcrTesseractMotor` quedaba en 1;
+- `CONTINGENCIA_S3_OCR_CONCURRENCIA` solo limitaba un semáforo exterior;
+- `PdfTrabajador` serializa todo en un hilo (fila de 1), y al intercalar documentos reabre el PDF.
+
+Subir el semáforo de UN motor no sirve: tesseract.js encola igual, y `setParameters(psm)` + `recognize()` de dos tareas
+sobre el mismo trabajador se pisan (una prueba de control lo demuestra).
+
+**P1 · métricas (sin base, sin texto ni PII).**
+- Por documento, en memoria: `s3`, `hash`, `lectura`, `pdf_texto`, `render`, `ocr` y `extraccion` (ms), más páginas de
+  texto y de OCR, intentos y giros del OCR, formato, método y estado.
+- Por lote, una línea `metricas_s3 lote=… total_ms(p50/p95/max/prom)=… <fase>_ms(suma/p50/p95/max)=… paginas_ocr=…
+  ocr_intentos=… ocr_rotaciones=… lote_ms=… persistencia_ms=… identidad_validacion_ms=… arriendo_renovaciones=… rss_mb=…`.
+- `CONTINGENCIA_S3_METRICAS_DETALLE=true` (por defecto `false`) agrega una línea por documento con el UUID interno.
+- Privacidad por construcción (`domain/contingencia-s3/metricas-lectura-s3.ts`): solo números y códigos de una lista
+  blanca (`[a-z0-9_]`); cualquier otro valor sale como `otro`. Nunca key, nombre de archivo, texto, cédula, nombre, NIT,
+  valores extraídos ni PII cifrada. Una falla de la instrumentación no detiene la evaluación.
+
+**P2 · pools (solo el trabajador S3; la API no cambia).**
+- `PoolOcrTesseract` (`CONTINGENCIA_S3_OCR_WORKERS`, 1–4, por defecto 1): motores INDEPENDIENTES, cada uno con su
+  trabajador, su modelo, concurrencia 1, su tiempo límite y su recuperación. Una lectura toma un motor libre, corre
+  completa en él (variantes y giros) y lo devuelve. Un tiempo agotado destruye y luego recrea solo ese trabajador.
+- `PoolPdf` (`CONTINGENCIA_S3_PDF_WORKERS`, 1–4, por defecto 1): `PdfTrabajador` independientes, cada uno con su
+  hilo, su fila de 1, su tiempo límite y su cierre. La afinidad es EXCLUSIVA: el evaluador reserva un hilo por documento
+  (`conDocumentoPdf`) para el texto y los renders de sus páginas OCR, así que cada PDF se envía y se abre una vez. Ningún
+  otro documento usa ese hilo mientras está reservado. El OCR corre después, fuera de la reserva, con el mismo orden y el
+  mismo corte ante un fallo que antes (resultado idéntico).
+- El tope de 768 MB de V8 por hilo pdf.js no se cambió: con 2 hilos son ≤ 1,5 GB en el peor caso; el RSS observado con
+  2×2 fue de ~0,7 GB.
+- `cerrar()` termina todos los trabajadores de ambos pools, tolera el error de uno y es idempotente.
+- `CONTINGENCIA_S3_FACTOR_LOTE` (1–8, por defecto 2): documentos por lote = concurrencia × factor. No cambia la memoria
+  (la concurrencia sigue acotando los documentos en memoria); un lote mayor solo amortigua la barrera del fin de lote.
+- Latido del arriendo: mientras un lote de contenido está en curso, `guardar(id, dueño, {})` cada 30 s extiende
+  `lease_hasta` (mismo mecanismo, mismo dueño, sin estado ni métricas). Si devuelve `false` (otro proceso es el dueño),
+  no se toman más documentos y el lote termina SIN escribir. Lo tomado sigue «leyendo» y lo recupera el dueño vigente.
+- Sin cambios: `VERSION_EVALUADOR` (`evaluacion/5`), `llamadasList`, puntos de control, idempotencia, recuperación de
+  `leyendo`, cifrado y HMAC, clasificación, reglas EPS/ARL, validación y rescate con IA.
+
+**Benchmark local** (`npm run benchmark:evaluacion-s3 --workspace=@sipra/api`). Caso de uso real, repositorio y S3 en
+memoria, sin AWS, GCP ni base. Corpus sintético de 8 tipos × 4 copias (PDF digital, escaneado de 2 páginas, girado 90° y
+180°, blanco, JPEG, PNG y corrupto), concurrencia 6, OCR de 2 páginas.
+
+| Configuración | docs/min | factor | p50 ms | p95 ms | RSS máx MB |
+|---|---:|---:|---:|---:|---:|
+| actual (1 motor, 1 hilo) | 76,3 | 1,00 | 2.497 | 9.160 | 544 |
+| pools 1×1 | 72,5 | 0,95 | 2.626 | 8.314 | 488 |
+| pools 2×2 | 142,6 | 1,87 | 1.625 | 4.511 | 695 |
+| pools 3×2 | 157,5 | 2,06 | 1.289 | 3.583 | 859 |
+| pools 2×2, lote × 4 | 151,7 | 1,99 | 2.144 | 4.642 | 785 |
+
+Todas las configuraciones hicieron 56 intentos de OCR sobre 28 páginas, y su resultado funcional es 100 % idéntico al de
+`actual`. La máquina de desarrollo (12 CPU lógicas) no es Cloud Run (4 vCPU): las cifras comparan configuraciones entre
+sí. En Windows la CPU de Get-Process resultó inconsistente entre corridas, así que no se usa como métrica.
+
+**Configuración objetivo inicial** (sin desplegar): `CONTINGENCIA_S3_CONCURRENCIA=6`, `CONTINGENCIA_S3_OCR_WORKERS=2`,
+`CONTINGENCIA_S3_PDF_WORKERS=2`, `CONTINGENCIA_S3_FACTOR_LOTE=2` (×4 tras observar memoria y arriendo en Cloud Run).
+Revisar que `CONTINGENCIA_S3_MEMORIA_MAX_MB` no reduzca la concurrencia a 1 con el RSS mayor de los pools.
+
+**Validación en la imagen de la API** (1 de diciembre de 2026, sin publicar ni desplegar):
+- Imagen: `docker build --platform linux/amd64 -f apps/api/Dockerfile`, etiqueta local `sipra-api:validacion-p1p2-local`;
+  Alpine 3.24.3 (musl), Node v22.23.4.
+- Contenedor con `--network none --cpus 4 --memory 4g`, contra `/app/dist` y las dependencias de producción, con
+  repositorio y S3 en memoria y corpus sintético.
+- Verificado dentro del contenedor:
+  - `spa.traineddata.gz` presente; cada uno de los 2 motores del pool OCR arrancó su propio trabajador con el modelo;
+  - pdf.js creó 2 hilos y cada PDF se abrió una vez por hilo;
+  - `@napi-rs/canvas` carga `skia.linux-x64-musl.node`;
+  - al cerrar los pools, los hilos del proceso vuelven de 19 a 15 (los mismos que antes) y el proceso termina solo.
+- Benchmark con la configuración objetivo (concurrencia 6, OCR 4, 2 páginas, lote × 2), 32 documentos, 2 rondas:
+  - 1×1: 77,0 docs/min, ~1,4 núcleos, RSS máx 342 MB;
+  - 2×2: 106,6 docs/min (×1,38), ~2,5 núcleos, RSS máx 504 MB;
+  - resultados funcionales idénticos.
+- Salida: el único mensaje en stderr es «Estimating resolution as N» de Tesseract (informativo); ningún aviso de pdf.js
+  ni de canvas. Ninguna key, nombre de archivo, cédula, nombre, HMAC, SHA-256 ni PII cifrada en stdout ni en stderr.
+
 ### 7.41 Evaluación documental S3 · etapa de rescate con IA (opción B, apagada de fábrica)
 
 **Estado: implementada y probada en local; NO desplegada ni encendida.** Su uso con documentos reales del bucket exige una
@@ -4552,6 +4629,18 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.65.0 — 1 de diciembre de 2026
+
+- Trabajador S3 (§7.40.1), P1: métricas de rendimiento por documento y por lote, en memoria y logs, con privacidad por
+  construcción (solo números y códigos de lista blanca). Detalle opcional con `CONTINGENCIA_S3_METRICAS_DETALLE`.
+- P2: pool de motores Tesseract independientes (`CONTINGENCIA_S3_OCR_WORKERS`) y pool de hilos pdf.js con afinidad
+  exclusiva por documento (`CONTINGENCIA_S3_PDF_WORKERS`). Factor de lote configurable (`CONTINGENCIA_S3_FACTOR_LOTE`) y
+  latido del arriendo durante el lote. Todos con valores por defecto equivalentes al comportamiento histórico; la API no
+  cambia.
+- Sin cambio funcional: `VERSION_EVALUADOR` sigue en `evaluacion/5`, sin migraciones, sin listar S3.
+- Benchmark local: 76,3 → 142,6 docs/min con 2×2 (×1,87) y 157,5 con 3×2 (×2,06); resultados funcionales idénticos.
+- Verificación: `npm test` (API) 156 suites y 3.961 pruebas; `lint` y `tsc` en verde.
 
 ### 0.64.1 — 1 de diciembre de 2026
 

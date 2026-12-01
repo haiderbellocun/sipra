@@ -54,6 +54,14 @@ export interface EntradaTrabajadorS3 {
   ocrMaxPaginas: number;
   memoriaMaxMb: number;
   maxObjetoBytes: number;
+  /** Trabajadores Tesseract INDEPENDIENTES del pool OCR (1 = comportamiento histórico). */
+  ocrTrabajadores: number;
+  /** Hilos pdf.js del pool PDF, con afinidad por documento (1 = comportamiento histórico). */
+  pdfTrabajadores: number;
+  /** Documentos por lote = concurrencia × factor (2 = comportamiento histórico). */
+  factorLote: number;
+  /** Métricas por documento además de la línea por lote (UUID interno, códigos, tiempos y cantidades). */
+  metricasDetalle: boolean;
   /** Solo con `rescatar-ia`: límites de costo y ritmo de la etapa de rescate. */
   rescate: { concurrencia: number; maxDocumentos: number; presupuestoUsd: number; maxIntentos: number } | null;
 }
@@ -61,6 +69,14 @@ export interface EntradaTrabajadorS3 {
 type Entorno = Record<string, string | undefined>;
 
 const valor = (env: Entorno, k: string): string => (env[k] ?? '').trim();
+
+/** Interruptor booleano estricto: vacío = `defecto`; solo «true» o «false». */
+function booleano(env: Entorno, k: string, defecto: boolean): boolean {
+  const v = valor(env, k);
+  if (v === '') return defecto;
+  if (v !== 'true' && v !== 'false') throw new EntradaTrabajadorInvalida(`${k} debe ser true o false`);
+  return v === 'true';
+}
 
 function entero(env: Entorno, k: string, defecto: number, min: number, max: number): number {
   const v = valor(env, k);
@@ -142,6 +158,10 @@ export function interpretarEntrada(argv: readonly string[], env: Entorno): Entra
     ocrMaxPaginas: entero(env, 'CONTINGENCIA_S3_OCR_MAX_PAGINAS', 2, 1, 10),
     memoriaMaxMb: entero(env, 'CONTINGENCIA_S3_MEMORIA_MAX_MB', 1536, 256, 16_384),
     maxObjetoBytes: entero(env, 'S3_CONTINGENCIA_MAX_OBJECT_MB', 50, 1, 500) * 1048576,
+    ocrTrabajadores: entero(env, 'CONTINGENCIA_S3_OCR_WORKERS', 1, 1, 4),
+    pdfTrabajadores: entero(env, 'CONTINGENCIA_S3_PDF_WORKERS', 1, 1, 4),
+    factorLote: entero(env, 'CONTINGENCIA_S3_FACTOR_LOTE', 2, 1, 8),
+    metricasDetalle: booleano(env, 'CONTINGENCIA_S3_METRICAS_DETALLE', false),
     rescate,
   };
 }

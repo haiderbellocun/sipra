@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   HallazgoQrCrudo, LectorDocumentoLocalPort, LimitesLecturaLocal, PaginaRenderizada,
@@ -7,26 +7,55 @@ import {
 import { CajaTexto, GeometriaDocumentoPort, MedicionZona, RectRelativo } from '../../../domain/ports/out/geometria-documento.port';
 import { dimensionesDeEncabezado, normalizarImagen } from './imagen-local';
 import { medirZonaFirmaEnPng } from './medicion-firma';
-import { OcrTesseractMotor } from './ocr-tesseract.motor';
+import { MedicionOcr, OcrTesseractMotor } from './ocr-tesseract.motor';
 import { PdfTrabajador } from './pdfjs.lector';
+import { PoolOcrTesseract } from './pool-ocr-tesseract';
+import { PoolPdf } from './pool-pdf';
 import { Semaforo } from './semaforo';
 import { cargarZxing } from './zxing.cargador';
 import { INTERRUPTORES_EPS, interruptorActivo } from '../../../domain/services/interruptores-eps';
 
+/** Token opcional (nadie lo provee en la API): solo el trabajador de la evaluación S3 construye el lector con pools. */
+export const OPCIONES_LECTOR_LOCAL = 'OPCIONES_LECTOR_LOCAL';
+
+/** Pools EXPLÍCITOS del trabajador de la evaluación S3 (§7.40): trabajadores Tesseract e hilos pdf.js independientes. */
+export interface OpcionesLectorLocal {
+  ocrTrabajadores: number;
+  pdfTrabajadores: number;
+}
+
+type MotorOcr = Pick<OcrTesseractMotor, 'reconocer' | 'reconocerCajas' | 'cerrar'>;
+type LectorPdf = Pick<PdfTrabajador, 'extraerTexto' | 'cajas' | 'renderizar' | 'terminar'> & Partial<Pick<PoolPdf, 'conDocumento'>>;
+
 /**
  * Lector documental local: pdf.js (texto y rasterización), ZXing-WASM (QR) y
  * Tesseract (OCR). Todo en el proceso, en memoria y sin red.
+ *
+ * Sin `opciones` (la API) se comporta como siempre: UN motor Tesseract y UN hilo pdf.js. Con `opciones` (trabajador S3)
+ * usa un pool de motores Tesseract independientes y un pool de hilos pdf.js con afinidad por documento.
  */
 @Injectable()
 export class LectorDocumentoLocalAdapter implements LectorDocumentoLocalPort, GeometriaDocumentoPort, OnModuleDestroy {
   private readonly log = new Logger(LectorDocumentoLocalAdapter.name);
-  private readonly ocr: OcrTesseractMotor;
+  private readonly ocr: MotorOcr;
   private readonly render: Semaforo;
-  private readonly pdf = new PdfTrabajador();
+  private readonly pdf: LectorPdf;
 
-  constructor(@Optional() private readonly config?: ConfigService) {
-    this.ocr = new OcrTesseractMotor(Number(config?.get('LECTURA_LOCAL_OCR_CONCURRENTES') ?? 1));
+  constructor(
+    @Optional() private readonly config?: ConfigService,
+    @Optional() @Inject(OPCIONES_LECTOR_LOCAL) opciones?: OpcionesLectorLocal,
+  ) {
+    this.ocr = opciones ? new PoolOcrTesseract(opciones.ocrTrabajadores) : new OcrTesseractMotor(Number(config?.get('LECTURA_LOCAL_OCR_CONCURRENTES') ?? 1));
     this.render = new Semaforo(Number(config?.get('LECTURA_LOCAL_RENDER_CONCURRENTES') ?? 2));
+    this.pdf = opciones ? new PoolPdf(opciones.pdfTrabajadores) : new PdfTrabajador();
+  }
+
+  /**
+   * Ejecuta `tarea` con un hilo pdf.js RESERVADO para ese documento (texto y renders van al mismo hilo, que lo conserva
+   * abierto). Sin pool (API) solo ejecuta la tarea.
+   */
+  conDocumentoPdf<T>(contenido: Buffer, tarea: () => Promise<T>): Promise<T> {
+    return this.pdf.conDocumento ? this.pdf.conDocumento(contenido, tarea) : tarea();
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -80,9 +109,16 @@ export class LectorDocumentoLocalAdapter implements LectorDocumentoLocalPort, Ge
   }
 
   ejecutarOcr(imagen: Buffer, pagina: number | null, limites: LimitesLecturaLocal, variante: VarianteOcr = 'automatica'): Promise<ResultadoOcrPagina> {
+    return this.ejecutarOcrMedido(imagen, pagina, limites, undefined, variante);
+  }
+
+  /** Igual que `ejecutarOcr`, contando intentos y giros en `medicion` (instrumentación: solo cantidades). */
+  ejecutarOcrMedido(
+    imagen: Buffer, pagina: number | null, limites: LimitesLecturaLocal, medicion?: MedicionOcr, variante: VarianteOcr = 'automatica',
+  ): Promise<ResultadoOcrPagina> {
     // Interruptor de incidente: sin OCR la lectura sigue con texto nativo y QR; lo ilegible pasa a revisión humana.
     if (!interruptorActivo(this.config?.get(INTERRUPTORES_EPS.ocr), INTERRUPTORES_EPS.ocr)) return Promise.resolve({ pagina, texto: '', confianza: 0, giro: 0 });
-    return this.ocr.reconocer(imagen, pagina, limites, variante);
+    return this.ocr.reconocer(imagen, pagina, limites, variante, medicion);
   }
 
   // ── Geometría (acta de iniciación): ubicar texto y medir zonas. EPS no la usa. ──────────────────────────────

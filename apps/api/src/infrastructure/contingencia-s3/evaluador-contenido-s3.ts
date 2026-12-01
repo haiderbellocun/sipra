@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { MIME_DE_FORMATO, formatoPorFirma } from '../../domain/contingencia-s3/evaluacion-s3';
-import type { EvaluadorContenidoPort, LecturaContenido } from '../../domain/ports/out/evaluacion-s3.port';
-import type { LimitesLecturaLocal, LectorDocumentoLocalPort } from '../../domain/ports/out/lector-documento-local.port';
+import type { EvaluadorContenidoPort, LecturaContenido, MedicionLectura } from '../../domain/ports/out/evaluacion-s3.port';
+import type { LimitesLecturaLocal, LectorDocumentoLocalPort, PaginaRenderizada, ResultadoOcrPagina } from '../../domain/ports/out/lector-documento-local.port';
 import { Semaforo } from '../adapters/lectura-local/semaforo';
 
 /**
@@ -13,12 +13,21 @@ import { Semaforo } from '../adapters/lectura-local/semaforo';
  *  - PNG/JPEG: OCR. GIF/TIFF/WEBP/BMP: no soportados por el lector local de SIPRA.
  *  - DOCX/XLSX/PPTX: XML del paquete. DOC/XLS/PPT (OLE binario): no hay parser local seguro → no_soportado.
  *  - OCR limitado por un semáforo propio (`ocrConcurrentes`).
+ *  - Con un lector con pools (trabajador S3, §7.40): el texto y los renders de un PDF corren en UN hilo pdf.js reservado
+ *    para ese documento (`conDocumentoPdf`); el OCR va después, fuera de esa reserva, en el pool de Tesseract. El
+ *    resultado es el mismo que leyendo página a página (mismas páginas, mismo corte ante un fallo).
+ *  - `medicion` (opcional): tiempos y cantidades, nunca texto.
  */
 export interface OpcionesEvaluador {
   maxPaginasTexto: number;
   maxPaginasOcr: number;
   ocrConcurrentes: number;
 }
+
+type FasePdf =
+  | { tipo: 'no_abre' }
+  | { tipo: 'texto'; paginas: number; texto: string }
+  | { tipo: 'ocr'; paginas: number; n: number; imagenes: PaginaRenderizada[] };
 
 const LETRAS_MINIMAS_TEXTO = 40;
 const LETRAS_MINIMAS_OCR = 20;
@@ -57,11 +66,20 @@ export function textoDeOle(b: Buffer, maxCaracteres = 400_000): string {
   return partes.join(String.fromCharCode(10));
 }
 
+/** Capacidades OPCIONALES del lector local con pools (`LectorDocumentoLocalAdapter`); un lector sin ellas funciona igual. */
+type LectorEvaluador = LectorDocumentoLocalPort & {
+  onModuleDestroy?: () => unknown;
+  conDocumentoPdf?: <T>(contenido: Buffer, tarea: () => Promise<T>) => Promise<T>;
+  ejecutarOcrMedido?: (imagen: Buffer, pagina: number | null, limites: LimitesLecturaLocal, medicion?: { intentos: number; rotaciones: number }) => Promise<ResultadoOcrPagina>;
+};
+
+const ahora = (): number => performance.now();
+
 export class EvaluadorContenidoS3 implements EvaluadorContenidoPort {
   private readonly ocr: Semaforo;
   private readonly limites: LimitesLecturaLocal;
 
-  constructor(private readonly lector: LectorDocumentoLocalPort & { onModuleDestroy?: () => unknown }, private readonly opciones: OpcionesEvaluador) {
+  constructor(private readonly lector: LectorEvaluador, private readonly opciones: OpcionesEvaluador) {
     this.ocr = new Semaforo(Math.max(1, opciones.ocrConcurrentes));
     this.limites = { maxPaginas: opciones.maxPaginasTexto, maxPaginasDocumento: 5000, maxPixeles: 4_000_000, escalaRender: 2, timeoutMs: 60_000 };
   }
@@ -70,14 +88,32 @@ export class EvaluadorContenidoS3 implements EvaluadorContenidoPort {
     await this.lector.onModuleDestroy?.();
   }
 
-  async leer(contenido: Buffer, extension: string | null): Promise<LecturaContenido> {
+  /** OCR de una imagen ya preparada, midiendo tiempo, intentos y giros si hay `medicion`. */
+  private async ocrMedido(imagen: Buffer, pagina: number | null, medicion: MedicionLectura | undefined): Promise<ResultadoOcrPagina> {
+    const t0 = ahora();
+    const cuenta = { intentos: 0, rotaciones: 0 };
+    try {
+      return this.lector.ejecutarOcrMedido
+        ? await this.lector.ejecutarOcrMedido(imagen, pagina, this.limites, cuenta)
+        : await this.lector.ejecutarOcr(imagen, pagina, this.limites);
+    } finally {
+      if (medicion) {
+        medicion.ocrMs += ahora() - t0;
+        medicion.paginasOcr += 1;
+        medicion.ocrIntentos += cuenta.intentos;
+        medicion.ocrRotaciones += cuenta.rotaciones;
+      }
+    }
+  }
+
+  async leer(contenido: Buffer, extension: string | null, medicion?: MedicionLectura): Promise<LecturaContenido> {
     const formato = formatoPorFirma(contenido.subarray(0, 512));
     const base = { formatoReal: formato as string, mime: MIME_DE_FORMATO[formato], paginas: null, paginasLeidas: null, confianzaOcr: null, texto: '', motivo: null };
     const noSoportado = (motivo: string): LecturaContenido => ({ ...base, estado: 'no_soportado', metodo: null, calidad: null, motivo });
     if (contenido.length === 0) return { ...base, estado: 'ilegible', metodo: null, calidad: null, motivo: 'VACIO' };
     switch (formato) {
-      case 'pdf': return this.pdf(contenido, base);
-      case 'png': case 'jpeg': return this.imagen(contenido, formato === 'png' ? 'image/png' : 'image/jpeg', base);
+      case 'pdf': return this.pdf(contenido, base, medicion);
+      case 'png': case 'jpeg': return this.imagen(contenido, formato === 'png' ? 'image/png' : 'image/jpeg', base, medicion);
       case 'zip': return this.office(contenido, extension, base);
       case 'texto': {
         if (extension && !['txt', 'csv'].includes(extension)) return noSoportado(`TEXTO_EXTENSION_${extension.toUpperCase()}`.slice(0, 60));
@@ -98,43 +134,69 @@ export class EvaluadorContenidoS3 implements EvaluadorContenidoPort {
     }
   }
 
-  private async pdf(contenido: Buffer, base: Omit<LecturaContenido, 'estado' | 'metodo' | 'calidad'>): Promise<LecturaContenido> {
-    let paginas = 0;
-    let texto = '';
-    try {
-      const r = await this.lector.extraerTextoNativo(contenido, this.limites);
-      paginas = r.paginas;
-      texto = r.porPagina.map((p) => p.texto).join('\n');
-    } catch {
-      return { ...base, estado: 'ilegible', metodo: null, calidad: null, motivo: 'PDF_NO_ABRE' };
+  private async pdf(contenido: Buffer, base: Omit<LecturaContenido, 'estado' | 'metodo' | 'calidad'>, medicion?: MedicionLectura): Promise<LecturaContenido> {
+    const enPdf = <T>(tarea: () => Promise<T>): Promise<T> => (this.lector.conDocumentoPdf ? this.lector.conDocumentoPdf(contenido, tarea) : tarea());
+    // Todo lo de pdf.js (texto y renders de las páginas a leer por OCR) en UN hilo reservado para este documento.
+    const fase = await enPdf(async (): Promise<FasePdf> => {
+      let paginas = 0;
+      let texto = '';
+      const t0 = ahora();
+      try {
+        const r = await this.lector.extraerTextoNativo(contenido, this.limites);
+        paginas = r.paginas;
+        texto = r.porPagina.map((p) => p.texto).join('\n');
+        if (medicion) medicion.paginasTexto += r.porPagina.length;
+      } catch {
+        return { tipo: 'no_abre' };
+      } finally {
+        if (medicion) medicion.pdfTextoMs += ahora() - t0;
+      }
+      if (letras(texto) >= LETRAS_MINIMAS_TEXTO) return { tipo: 'texto', paginas, texto };
+      // Escaneado: se rasterizan las primeras páginas; un render fallido corta ahí (igual que antes: no se leen las siguientes).
+      const n = Math.min(Math.max(paginas, 1), this.opciones.maxPaginasOcr);
+      const imagenes: PaginaRenderizada[] = [];
+      for (let p = 1; p <= n; p++) {
+        const t1 = ahora();
+        try {
+          imagenes.push(await this.lector.renderizarPagina(contenido, p, this.limites));
+        } catch {
+          break;
+        } finally {
+          if (medicion) medicion.renderMs += ahora() - t1;
+        }
+      }
+      return { tipo: 'ocr', paginas, n, imagenes };
+    });
+    if (fase.tipo === 'no_abre') return { ...base, estado: 'ilegible', metodo: null, calidad: null, motivo: 'PDF_NO_ABRE' };
+    if (fase.tipo === 'texto') {
+      return {
+        ...base, estado: 'leido', metodo: 'texto_nativo', calidad: 'alta', paginas: fase.paginas,
+        paginasLeidas: Math.min(fase.paginas, this.opciones.maxPaginasTexto), texto: fase.texto,
+      };
     }
-    if (letras(texto) >= LETRAS_MINIMAS_TEXTO) {
-      return { ...base, estado: 'leido', metodo: 'texto_nativo', calidad: 'alta', paginas, paginasLeidas: Math.min(paginas, this.opciones.maxPaginasTexto), texto };
-    }
-    // Escaneado: OCR de las primeras páginas.
-    const n = Math.min(Math.max(paginas, 1), this.opciones.maxPaginasOcr);
+    // OCR de las páginas rasterizadas, en orden; el primer fallo corta (no se leen las siguientes).
     const partes: string[] = [];
     const confianzas: number[] = [];
-    for (let p = 1; p <= n; p++) {
+    for (let i = 0; i < fase.imagenes.length; i++) {
+      const img = fase.imagenes[i];
       try {
-        const r = await this.ocr.ejecutar(async () => {
-          const img = await this.lector.renderizarPagina(contenido, p, this.limites);
-          return this.lector.ejecutarOcr(img.imagen, p, this.limites);
-        });
+        const r = await this.ocr.ejecutar(() => this.ocrMedido(img.imagen, i + 1, medicion));
         partes.push(r.texto);
         confianzas.push(r.confianza);
       } catch {
         break;
       }
     }
-    return this.resultadoOcr(base, partes, confianzas, paginas, n);
+    return this.resultadoOcr(base, partes, confianzas, fase.paginas, fase.n);
   }
 
-  private async imagen(contenido: Buffer, mime: string, base: Omit<LecturaContenido, 'estado' | 'metodo' | 'calidad'>): Promise<LecturaContenido> {
+  private async imagen(
+    contenido: Buffer, mime: string, base: Omit<LecturaContenido, 'estado' | 'metodo' | 'calidad'>, medicion?: MedicionLectura,
+  ): Promise<LecturaContenido> {
     try {
       const r = await this.ocr.ejecutar(async () => {
         const img = await this.lector.prepararImagen(contenido, mime, this.limites);
-        return this.lector.ejecutarOcr(img.imagen, null, this.limites);
+        return this.ocrMedido(img.imagen, null, medicion);
       });
       return this.resultadoOcr(base, [r.texto], [r.confianza], 1, 1);
     } catch {

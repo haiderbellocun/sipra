@@ -13,7 +13,8 @@ import type {
 import type { LectorContingenciaS3Port, PaginaContingenciaS3 } from '../../../domain/ports/out/lector-contingencia-s3.port';
 import { VERSION_VALIDACION } from '../../../domain/contingencia-s3/validacion-historica-s3';
 import { validarConRescate } from '../../../domain/contingencia-s3/rescate-ia-s3';
-import type { ResultadoValidacionParaGuardar } from '../../../domain/ports/out/evaluacion-s3.port';
+import type { MedicionLectura, ResultadoValidacionParaGuardar } from '../../../domain/ports/out/evaluacion-s3.port';
+import { MetricasDocumentoS3, lineaMetricasDocumento, lineaMetricasLote, metricasVacias } from '../../../domain/contingencia-s3/metricas-lectura-s3';
 import { clasificarDocumentoArl, analizarCertificadoArl } from '../../../domain/services/clasificacion-documental-arl.domain-service';
 import { clasificarDocumentoEps } from '../../../domain/services/clasificacion-documental-eps.domain-service';
 import { CONFIANZA_MAXIMA_OCR, CONFIANZA_TEXTO_NATIVO, extraerCamposEps } from '../../../domain/services/extraccion-eps-local.domain-service';
@@ -41,6 +42,14 @@ export interface ConfiguracionEvaluacionS3 {
   concurrencia: number;
   memoriaMaxMb: number;
   maxObjetoBytes: number;
+  /** Documentos que se toman por lote = concurrencia × factor (2 por defecto, el comportamiento histórico). */
+  factorLote?: number;
+  /** Cada cuánto se renueva el arriendo mientras un lote de contenido está en curso (30 s por defecto). */
+  renovarArriendoMs?: number;
+  /** Destino de las métricas de rendimiento (P1): una línea por lote, sin texto ni PII. Sin él no se registra nada. */
+  alMedir?: (linea: string) => void;
+  /** Además, una línea por documento (UUID interno, códigos, tiempos y cantidades). */
+  metricasDetalle?: boolean;
 }
 
 export const CONFIRMACION_EVALUACION_COMPLETA = 'EVALUAR TODO';
@@ -69,6 +78,8 @@ export type ResultadoPaso = 'continuar' | 'detenido';
 /** Extensiones con lector local (el formato real se confirma por firma de bytes al leer). */
 const NO_DOCUMENTALES = new Set(['php', 'html', 'htm', 'js', 'db', 'ini', 'tmp', 'ds_store', 'lnk']);
 const RESUMEN_CADA_MS = 20_000;
+const RENOVAR_ARRIENDO_MS = 30_000;
+const reloj = (): number => performance.now();
 /** Reintentos de errores RECUPERABLES antes de declarar un error definitivo. */
 export const MAX_INTENTOS_DOCUMENTO = 3;
 const ERRORES_RECUPERABLES = new Set(['LECTURA_LOCAL', 'LECTURA_S3']);
@@ -341,7 +352,7 @@ export class EvaluacionS3UseCase {
     if (!this.evaluador) throw new Error('EvaluadorNoConfigurado');
     const memoria = this.memoriaMb();
     const concurrencia = memoria > this.config.memoriaMaxMb ? 1 : this.config.concurrencia;
-    const docs = await this.repo.tomarDocumentos(ej.id, concurrencia * 2);
+    const docs = await this.repo.tomarDocumentos(ej.id, concurrencia * Math.max(1, this.config.factorLote ?? 2));
     if (docs.length === 0) {
       // Antes de cerrar la etapa: lo evaluado con un evaluador anterior vuelve a la cola, y nada puede quedar sin estado terminal.
       if ((await this.repo.reencolarObsoletos(ej.id, dueno, VERSION_EVALUADOR, TIPOS_RELECTURA_V4, this.config.segundosArriendo)) > 0) return 'continuar';
@@ -360,14 +371,39 @@ export class EvaluacionS3UseCase {
     const fallas: ErrorContingenciaS3[] = [];
     let erroresAws = 0;
     const reintentar: string[] = [];
-    await enParalelo(docs, concurrencia, async (doc) => {
-      const r = await this.evaluarDocumento(doc);
-      if (r instanceof ErrorContingenciaS3) { devolver.push(doc.id); fallas.push(r); erroresAws += 1; return; }
-      if (r.errorCodigo?.startsWith('S3_')) erroresAws += 1;
-      // Error recuperable con intentos disponibles: vuelve a la cola; solo al agotarlos es un error DEFINITIVO.
-      if (r.estado === 'error' && ERRORES_RECUPERABLES.has(r.errorCodigo ?? '') && doc.intentos < MAX_INTENTOS_DOCUMENTO) { reintentar.push(doc.id); return; }
-      resultados.push(r);
-    });
+    const metricas: MetricasDocumentoS3[] = [];
+    const tLote = reloj();
+    // Latido del arriendo mientras dura el lote (un lote pesado de OCR puede superar los segundos del arriendo). Es el MISMO
+    // mecanismo de siempre: `guardar` sin cambios solo extiende `lease_hasta` si el dueño sigue siendo este proceso.
+    let arriendoPerdido = false;
+    let renovaciones = 0;
+    const latido = setInterval(() => {
+      void this.repo.guardar(ej.id, dueno, {}, this.config.segundosArriendo)
+        .then((ok) => { if (ok) renovaciones += 1; else arriendoPerdido = true; })
+        .catch(() => undefined); // base no disponible: lo intenta el próximo latido, y el registro del lote lo vuelve a exigir
+    }, this.config.renovarArriendoMs ?? RENOVAR_ARRIENDO_MS);
+    latido.unref?.();
+    try {
+      await enParalelo(docs, concurrencia, async (doc) => {
+        const md = metricasVacias(doc.id);
+        const t = reloj();
+        const r = await this.evaluarDocumento(doc, md);
+        md.totalMs = reloj() - t;
+        if (r instanceof ErrorContingenciaS3) md.estado = 's3_no_disponible';
+        else Object.assign(md, { estado: r.estado, formatoReal: r.formatoReal, lecturaMetodo: r.lecturaMetodo });
+        metricas.push(md);
+        if (r instanceof ErrorContingenciaS3) { devolver.push(doc.id); fallas.push(r); erroresAws += 1; return; }
+        if (r.errorCodigo?.startsWith('S3_')) erroresAws += 1;
+        // Error recuperable con intentos disponibles: vuelve a la cola; solo al agotarlos es un error DEFINITIVO.
+        if (r.estado === 'error' && ERRORES_RECUPERABLES.has(r.errorCodigo ?? '') && doc.intentos < MAX_INTENTOS_DOCUMENTO) { reintentar.push(doc.id); return; }
+        resultados.push(r);
+      }, () => !arriendoPerdido);
+    } finally {
+      clearInterval(latido);
+    }
+    // Arriendo perdido: otro proceso es el dueño. No se escribe NADA; lo tomado sigue «leyendo» y lo recupera el dueño
+    // vigente (`recuperarLecturasInterrumpidas` al tomar el arriendo o al vaciarse la cola).
+    if (arriendoPerdido) return 'detenido';
     if (devolver.length) await this.repo.devolverACola(devolver);
     if (reintentar.length) await this.repo.reencolar(reintentar);
     const m: MetricasLote = {
@@ -389,12 +425,30 @@ export class EvaluacionS3UseCase {
       Object.assign(cambios, this.camposResumen(await this.repo.resumenCarpetas(ej.id)), await this.camposValidacion(ej.id));
       this.ultimoResumen = this.ahora();
     }
+    const tRegistro = reloj();
     if (!(await this.repo.registrarEvaluaciones(ej.id, dueno, resultados, m, cambios, this.config.segundosArriendo))) return 'detenido';
+    const persistenciaMs = reloj() - tRegistro;
+    const tPosterior = reloj();
     await this.actualizarIdentidades([...new Set(resultados.filter((r) => r.identificacionesHmac.length).map((r) => r.carpetaId))]);
     // Validación institucional incremental de las carpetas tocadas (se repite completa en la etapa «validando»).
     await this.validarCarpetas([...new Set(resultados.map((r) => r.carpetaId))]);
+    this.registrarMetricas(metricas, {
+      concurrencia, loteMs: reloj() - tLote, persistenciaMs, posteriorMs: reloj() - tPosterior, rssMb: this.memoriaMb(), renovacionesArriendo: renovaciones,
+    });
     if (fallas.length) throw fallas[0]; // S3 no disponible (red, credenciales, permisos): se detiene y se reanuda desde la cola
     return 'continuar';
+  }
+
+  /** P1: una línea por lote (y por documento si se pidió el detalle). Solo números y códigos cerrados; nunca texto ni PII. */
+  private registrarMetricas(docs: MetricasDocumentoS3[], contexto: Parameters<typeof lineaMetricasLote>[1]): void {
+    const salida = this.config.alMedir;
+    if (!salida || !docs.length) return;
+    try {
+      salida(lineaMetricasLote(docs, contexto));
+      if (this.config.metricasDetalle) for (const d of docs) salida(lineaMetricasDocumento(d));
+    } catch {
+      // La instrumentación nunca detiene la evaluación.
+    }
   }
 
   private camposResumen(r: Awaited<ReturnType<EvaluacionS3RepositorioPort['resumenCarpetas']>>): CambiosEjecucion {
@@ -407,7 +461,7 @@ export class EvaluacionS3UseCase {
   }
 
   /** Nivel 3 de UN documento. Devuelve el resultado, o el error de S3 si la falla es de acceso (se devuelve a la cola). */
-  private async evaluarDocumento(doc: DocumentoEnCola): Promise<ResultadoEvaluacionDocumento | ErrorContingenciaS3> {
+  private async evaluarDocumento(doc: DocumentoEnCola, md: MetricasDocumentoS3 = metricasVacias(doc.id)): Promise<ResultadoEvaluacionDocumento | ErrorContingenciaS3> {
     const t0 = this.ahora();
     const base: ResultadoEvaluacionDocumento = {
       objetoId: doc.id, carpetaId: doc.carpetaId, estado: 'error', clasificacion: null, formatoReal: null, mime: null, lecturaMetodo: null, lecturaCalidad: null,
@@ -415,10 +469,13 @@ export class EvaluacionS3UseCase {
       piiCifrada: null, identificacionesHmac: [], titular: false, multiple: false,
     };
     let contenido: Buffer;
+    const tS3 = reloj();
     try {
       const l = await this.lector.abrir(doc.clave);
       contenido = await leerTodo(l.cuerpo);
+      md.s3Ms = reloj() - tS3;
     } catch (e) {
+      md.s3Ms = reloj() - tS3;
       if (e instanceof ErrorContingenciaS3) {
         if (e.codigo === 'no_existe') return { ...base, estado: 'error', errorCodigo: 'S3_NO_EXISTE', duracionMs: this.ahora() - t0 };
         if (e.codigo === 'objeto_demasiado_grande') return { ...base, estado: 'no_soportado', errorCodigo: 'DEMASIADO_GRANDE', duracionMs: this.ahora() - t0 };
@@ -427,10 +484,21 @@ export class EvaluacionS3UseCase {
       }
       return { ...base, estado: 'error', errorCodigo: 'LECTURA_S3', duracionMs: this.ahora() - t0 };
     }
+    const tHash = reloj();
     const sha256 = createHash('sha256').update(contenido).digest('hex');
+    md.hashMs = reloj() - tHash;
     const comun = { ...base, sha256, bytesLeidos: contenido.length };
     try {
-      const lectura = await this.evaluador!.leer(contenido, doc.extension);
+      const medicion: MedicionLectura = { pdfTextoMs: 0, renderMs: 0, ocrMs: 0, paginasTexto: 0, paginasOcr: 0, ocrIntentos: 0, ocrRotaciones: 0 };
+      const tLectura = reloj();
+      let lectura: Awaited<ReturnType<EvaluadorContenidoPort['leer']>>;
+      try {
+        lectura = await this.evaluador!.leer(contenido, doc.extension, medicion);
+      } finally {
+        md.lecturaLocalMs = reloj() - tLectura;
+        Object.assign(md, medicion);
+      }
+      const tExtraccion = reloj();
       const r = { ...comun, formatoReal: lectura.formatoReal, mime: lectura.mime, lecturaMetodo: lectura.metodo, lecturaCalidad: lectura.calidad, paginas: lectura.paginas,
         paginasLeidas: lectura.paginasLeidas, confianzaOcr: lectura.confianzaOcr };
       if (lectura.estado !== 'leido') {
@@ -460,7 +528,7 @@ export class EvaluacionS3UseCase {
         ? this.cifrador.cifrar({ candidatos: candidatos.map((c) => ({ numero: c.numero, tipo: c.tipo, origen: c.origen })), nombre: datos.nombreTitular, nits: datos.nits,
           empresa: porTipo.privados.empresa })
         : null;
-      return {
+      const procesado: ResultadoEvaluacionDocumento = {
         ...r, estado: 'procesado', clasificacion, caracteres: texto.length, duracionMs: this.ahora() - t0, piiCifrada: pii,
         identificacionesHmac: candidatos.map((c) => this.cifrador!.hmacIdentificacion(c.numero)),
         // Un afiliado BENEFICIARIO no es titular: el número puede ser el del cotizante (nunca identidad principal automática).
@@ -471,6 +539,8 @@ export class EvaluacionS3UseCase {
           fechas: [...new Set([...datos.fechas, ...((porTipo.publicos.fechas as string[] | null) ?? [])])].slice(0, 6), indicadores: datos.indicadores,
           identificaciones: candidatos.length, nits: datos.nits.length, clasificacionEps: eps.tipo, clasificacionArl: arl.tipo },
       };
+      md.extraccionMs = reloj() - tExtraccion;
+      return procesado;
     } catch {
       return { ...comun, estado: 'error', errorCodigo: 'LECTURA_LOCAL', duracionMs: this.ahora() - t0 };
     }
@@ -619,10 +689,11 @@ export class EvaluacionS3UseCase {
   }
 }
 
-export async function enParalelo<T>(items: T[], limite: number, f: (x: T) => Promise<void>): Promise<void> {
+/** Procesa `items` con hasta `limite` tareas a la vez. `seguir` (opcional) se consulta antes de tomar cada elemento. */
+export async function enParalelo<T>(items: T[], limite: number, f: (x: T) => Promise<void>, seguir: () => boolean = () => true): Promise<void> {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(limite, items.length) }, async () => {
-    while (i < items.length) { const x = items[i++]; await f(x); }
+    while (i < items.length && seguir()) { const x = items[i++]; await f(x); }
   }));
 }
 

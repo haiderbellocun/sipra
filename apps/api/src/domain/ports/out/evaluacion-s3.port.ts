@@ -405,8 +405,22 @@ export interface LecturaContenido {
   motivo: string | null;
 }
 
+/**
+ * Costo de UNA lectura local (instrumentación de rendimiento, P1). Solo tiempos en ms y cantidades: nunca texto, nombres,
+ * números ni valores del documento. Lo llena el evaluador si se le pasa; no se persiste.
+ */
+export interface MedicionLectura {
+  pdfTextoMs: number;
+  renderMs: number;
+  ocrMs: number;
+  paginasTexto: number;
+  paginasOcr: number;
+  ocrIntentos: number;
+  ocrRotaciones: number;
+}
+
 export interface EvaluadorContenidoPort {
-  leer(contenido: Buffer, extension: string | null): Promise<LecturaContenido>;
+  leer(contenido: Buffer, extension: string | null, medicion?: MedicionLectura): Promise<LecturaContenido>;
   cerrar(): Promise<void>;
 }
 
