@@ -7,7 +7,7 @@ import {
 import { CajaTexto, GeometriaDocumentoPort, MedicionZona, RectRelativo } from '../../../domain/ports/out/geometria-documento.port';
 import { dimensionesDeEncabezado, normalizarImagen } from './imagen-local';
 import { medirZonaFirmaEnPng } from './medicion-firma';
-import { MedicionOcr, OcrTesseractMotor } from './ocr-tesseract.motor';
+import { ContextoOcrDocumento, MedicionOcr, OcrTesseractMotor } from './ocr-tesseract.motor';
 import { PdfTrabajador } from './pdfjs.lector';
 import { PoolOcrTesseract } from './pool-ocr-tesseract';
 import { PoolPdf } from './pool-pdf';
@@ -22,6 +22,8 @@ export const OPCIONES_LECTOR_LOCAL = 'OPCIONES_LECTOR_LOCAL';
 export interface OpcionesLectorLocal {
   ocrTrabajadores: number;
   pdfTrabajadores: number;
+  /** OCR adaptativo (P3, §7.40.2): orientación por documento, sondeo reducido y sin giros en blancos. Por defecto, no. */
+  ocrAdaptativo?: boolean;
 }
 
 type MotorOcr = Pick<OcrTesseractMotor, 'reconocer' | 'reconocerCajas' | 'cerrar'>;
@@ -40,6 +42,7 @@ export class LectorDocumentoLocalAdapter implements LectorDocumentoLocalPort, Ge
   private readonly ocr: MotorOcr;
   private readonly render: Semaforo;
   private readonly pdf: LectorPdf;
+  private readonly ocrAdaptativo: boolean;
 
   constructor(
     @Optional() private readonly config?: ConfigService,
@@ -48,6 +51,15 @@ export class LectorDocumentoLocalAdapter implements LectorDocumentoLocalPort, Ge
     this.ocr = opciones ? new PoolOcrTesseract(opciones.ocrTrabajadores) : new OcrTesseractMotor(Number(config?.get('LECTURA_LOCAL_OCR_CONCURRENTES') ?? 1));
     this.render = new Semaforo(Number(config?.get('LECTURA_LOCAL_RENDER_CONCURRENTES') ?? 2));
     this.pdf = opciones ? new PoolPdf(opciones.pdfTrabajadores) : new PdfTrabajador();
+    this.ocrAdaptativo = opciones?.ocrAdaptativo === true;
+  }
+
+  /**
+   * Contexto de orientación NUEVO para UN documento (OCR adaptativo, §7.40.2), o `undefined` si el modo está apagado
+   * (la API y el trabajador por defecto). Quien lee crea uno por documento: nunca se comparte entre documentos.
+   */
+  nuevoContextoOcr(): ContextoOcrDocumento | undefined {
+    return this.ocrAdaptativo ? { giroPreferido: null } : undefined;
   }
 
   /**
@@ -115,10 +127,11 @@ export class LectorDocumentoLocalAdapter implements LectorDocumentoLocalPort, Ge
   /** Igual que `ejecutarOcr`, contando intentos y giros en `medicion` (instrumentación: solo cantidades). */
   ejecutarOcrMedido(
     imagen: Buffer, pagina: number | null, limites: LimitesLecturaLocal, medicion?: MedicionOcr, variante: VarianteOcr = 'automatica',
+    contexto?: ContextoOcrDocumento,
   ): Promise<ResultadoOcrPagina> {
     // Interruptor de incidente: sin OCR la lectura sigue con texto nativo y QR; lo ilegible pasa a revisión humana.
     if (!interruptorActivo(this.config?.get(INTERRUPTORES_EPS.ocr), INTERRUPTORES_EPS.ocr)) return Promise.resolve({ pagina, texto: '', confianza: 0, giro: 0 });
-    return this.ocr.reconocer(imagen, pagina, limites, variante, medicion);
+    return this.ocr.reconocer(imagen, pagina, limites, variante, medicion, this.ocrAdaptativo ? contexto : undefined);
   }
 
   // ── Geometría (acta de iniciación): ubicar texto y medir zonas. EPS no la usa. ──────────────────────────────

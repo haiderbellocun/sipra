@@ -66,13 +66,15 @@ async function principal(): Promise<void> {
   // lector se comporta como el histórico (un motor y un hilo).
   const evaluador = procesa
     ? new EvaluadorContenidoS3(
-      new LectorDocumentoLocalAdapter(undefined, { ocrTrabajadores: entrada.ocrTrabajadores, pdfTrabajadores: entrada.pdfTrabajadores }),
+      new LectorDocumentoLocalAdapter(undefined, {
+        ocrTrabajadores: entrada.ocrTrabajadores, pdfTrabajadores: entrada.pdfTrabajadores, ocrAdaptativo: entrada.ocrAdaptativo,
+      }),
       { maxPaginasTexto: 10, maxPaginasOcr: entrada.ocrMaxPaginas, ocrConcurrentes: entrada.ocrConcurrencia },
     )
     : null;
   if (procesa) {
     console.log(`${ahora()} lectura · concurrencia=${entrada.concurrencia} ocr_concurrencia=${entrada.ocrConcurrencia} ocr_workers=${entrada.ocrTrabajadores} `
-      + `pdf_workers=${entrada.pdfTrabajadores} factor_lote=${entrada.factorLote} metricas_detalle=${entrada.metricasDetalle}`);
+      + `pdf_workers=${entrada.pdfTrabajadores} factor_lote=${entrada.factorLote} metricas_detalle=${entrada.metricasDetalle} ocr_adaptativo=${entrada.ocrAdaptativo}`);
   }
   const uc = new EvaluacionS3UseCase(lectorS3, repo, evaluador, cifrador, {
     habilitada: entrada.trabaja, trabajadorEnProceso: true, bucket: BUCKET_EVALUACION_S3, prefijo: PREFIJO_EVALUACION_S3, tamanoPagina: 1000,

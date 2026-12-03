@@ -417,6 +417,12 @@ export interface MedicionLectura {
   paginasOcr: number;
   ocrIntentos: number;
   ocrRotaciones: number;
+  /** OCR adaptativo (§7.40.2): páginas resueltas con la orientación preferida del documento. */
+  ocrOrientacionReutilizada: number;
+  /** Sondeos de orientación sobre la imagen reducida. */
+  ocrPruebasOrientacionReducida: number;
+  /** Giros a resolución completa no ejecutados. */
+  ocrRotacionesEvitadas: number;
 }
 
 export interface EvaluadorContenidoPort {

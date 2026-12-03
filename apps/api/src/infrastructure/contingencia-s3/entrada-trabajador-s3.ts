@@ -62,6 +62,8 @@ export interface EntradaTrabajadorS3 {
   factorLote: number;
   /** Métricas por documento además de la línea por lote (UUID interno, códigos, tiempos y cantidades). */
   metricasDetalle: boolean;
+  /** `CONTINGENCIA_S3_OCR_ADAPTATIVO` (P3, §7.40.2): orientación por documento, sondeo reducido, sin giros en blancos. Por defecto, no. */
+  ocrAdaptativo: boolean;
   /** Solo con `rescatar-ia`: límites de costo y ritmo de la etapa de rescate. */
   rescate: { concurrencia: number; maxDocumentos: number; presupuestoUsd: number; maxIntentos: number } | null;
 }
@@ -162,6 +164,7 @@ export function interpretarEntrada(argv: readonly string[], env: Entorno): Entra
     pdfTrabajadores: entero(env, 'CONTINGENCIA_S3_PDF_WORKERS', 1, 1, 4),
     factorLote: entero(env, 'CONTINGENCIA_S3_FACTOR_LOTE', 2, 1, 8),
     metricasDetalle: booleano(env, 'CONTINGENCIA_S3_METRICAS_DETALLE', false),
+    ocrAdaptativo: booleano(env, 'CONTINGENCIA_S3_OCR_ADAPTATIVO', false),
     rescate,
   };
 }

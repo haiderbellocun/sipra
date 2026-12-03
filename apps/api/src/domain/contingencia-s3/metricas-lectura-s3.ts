@@ -24,6 +24,9 @@ export interface MetricasDocumentoS3 {
   paginasOcr: number;
   ocrIntentos: number;
   ocrRotaciones: number;
+  ocrOrientacionReutilizada: number;
+  ocrPruebasOrientacionReducida: number;
+  ocrRotacionesEvitadas: number;
 }
 
 export interface ContextoLoteS3 {
@@ -42,6 +45,7 @@ export function metricasVacias(objetoId: string): MetricasDocumentoS3 {
   return {
     objetoId, estado: 'error', formatoReal: null, lecturaMetodo: null, s3Ms: 0, hashMs: 0, lecturaLocalMs: 0, pdfTextoMs: 0, renderMs: 0, ocrMs: 0,
     extraccionMs: 0, totalMs: 0, paginasTexto: 0, paginasOcr: 0, ocrIntentos: 0, ocrRotaciones: 0,
+    ocrOrientacionReutilizada: 0, ocrPruebasOrientacionReducida: 0, ocrRotacionesEvitadas: 0,
   };
 }
 
@@ -95,6 +99,8 @@ export function lineaMetricasLote(docs: readonly MetricasDocumentoS3[], c: Conte
     fase('extraccion_ms', (d) => d.extraccionMs),
     `paginas_texto=${suma((d) => d.paginasTexto)} paginas_ocr=${suma((d) => d.paginasOcr)}`,
     `ocr_intentos=${suma((d) => d.ocrIntentos)} ocr_rotaciones=${suma((d) => d.ocrRotaciones)}`,
+    `ocr_orientacion_reutilizada=${suma((d) => d.ocrOrientacionReutilizada)} ocr_pruebas_reducidas=${suma((d) => d.ocrPruebasOrientacionReducida)}`
+      + ` ocr_rotaciones_evitadas=${suma((d) => d.ocrRotacionesEvitadas)}`,
     `lote_ms=${ms(c.loteMs)} persistencia_ms=${ms(c.persistenciaMs)} identidad_validacion_ms=${ms(c.posteriorMs)}`,
     `arriendo_renovaciones=${cantidad(c.renovacionesArriendo)} rss_mb=${ms(c.rssMb)}`,
   ].join(' ');
@@ -108,5 +114,7 @@ export function lineaMetricasDocumento(d: MetricasDocumentoS3): string {
     `total_ms=${ms(d.totalMs)} s3_ms=${ms(d.s3Ms)} hash_ms=${ms(d.hashMs)} lectura_ms=${ms(d.lecturaLocalMs)}`,
     `pdf_texto_ms=${ms(d.pdfTextoMs)} render_ms=${ms(d.renderMs)} ocr_ms=${ms(d.ocrMs)} extraccion_ms=${ms(d.extraccionMs)}`,
     `paginas_texto=${cantidad(d.paginasTexto)} paginas_ocr=${cantidad(d.paginasOcr)} ocr_intentos=${cantidad(d.ocrIntentos)} ocr_rotaciones=${cantidad(d.ocrRotaciones)}`,
+    `ocr_orientacion_reutilizada=${cantidad(d.ocrOrientacionReutilizada)} ocr_pruebas_reducidas=${cantidad(d.ocrPruebasOrientacionReducida)}`
+      + ` ocr_rotaciones_evitadas=${cantidad(d.ocrRotacionesEvitadas)}`,
   ].join(' ');
 }

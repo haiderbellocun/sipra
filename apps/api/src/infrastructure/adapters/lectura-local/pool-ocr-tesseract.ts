@@ -1,6 +1,6 @@
 import { LimitesLecturaLocal, ResultadoOcrPagina, VarianteOcr } from '../../../domain/ports/out/lector-documento-local.port';
 import { CajaTexto } from '../../../domain/ports/out/geometria-documento.port';
-import { MedicionOcr, OcrTesseractMotor } from './ocr-tesseract.motor';
+import { ContextoOcrDocumento, MedicionOcr, OcrTesseractMotor } from './ocr-tesseract.motor';
 
 /** Máximo de trabajadores Tesseract de un pool: cada uno ocupa ~1 núcleo y ~100–200 MB con páginas de 2–4 Mpx. */
 export const MAX_TRABAJADORES_OCR = 4;
@@ -58,8 +58,11 @@ export class PoolOcrTesseract {
     }
   }
 
-  reconocer(png: Buffer, pagina: number | null, limites: LimitesLecturaLocal, variante: VarianteOcr = 'automatica', medicion?: MedicionOcr): Promise<ResultadoOcrPagina> {
-    return this.con((m) => m.reconocer(png, pagina, limites, variante, medicion));
+  reconocer(
+    png: Buffer, pagina: number | null, limites: LimitesLecturaLocal, variante: VarianteOcr = 'automatica', medicion?: MedicionOcr,
+    contexto?: ContextoOcrDocumento,
+  ): Promise<ResultadoOcrPagina> {
+    return this.con((m) => m.reconocer(png, pagina, limites, variante, medicion, contexto));
   }
 
   reconocerCajas(png: Buffer, ancho: number, alto: number, limites: LimitesLecturaLocal): Promise<CajaTexto[]> {

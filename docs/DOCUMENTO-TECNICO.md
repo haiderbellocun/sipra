@@ -2567,6 +2567,110 @@ Revisar que `CONTINGENCIA_S3_MEMORIA_MAX_MB` no reduzca la concurrencia a 1 con 
 - Salida: el único mensaje en stderr es «Estimating resolution as N» de Tesseract (informativo); ningún aviso de pdf.js
   ni de canvas. Ninguna key, nombre de archivo, cédula, nombre, HMAC, SHA-256 ni PII cifrada en stdout ni en stderr.
 
+#### 7.40.2 Rendimiento: OCR adaptativo (P3)
+
+**Motivo.** En Cloud Run (concurrencia 6, pools 2×2, 4 vCPU) el Job sigue en ~13 docs/min y P1 señala al OCR. Hay lotes
+con 32 intentos y 12 giros, y un documento llegó a ~114 s de OCR. P3 reduce lecturas inútiles SIN cambiar resultados.
+
+**Lo que mostró el sondeo del corpus sintético** (antes de fijar criterios):
+- Tesseract (psm 3) corrige por sí solo uno de los dos giros de 90°. El 90° sale útil en la primera lectura; el 270° se
+  resuelve con el giro de 90°. El caso caro es el de 180°: original, mejorada, 90° y 180°, es decir 4 lecturas completas.
+- Una página blanca o una fotografía dan 0 caracteres en TODAS las lecturas y giros. Un texto girado, aun de dos líneas
+  cortas, da ≥ 24 caracteres (basura) en la orientación incorrecta. Por eso la cantidad de caracteres NO sirve para
+  descartar giros, salvo cuando es exactamente cero.
+- El sondeo reducido (50 % por dimensión) cuesta ~65 % de una lectura completa en páginas con texto y ~25 % en blancos o
+  fotos.
+
+**Algoritmo** (`OcrTesseractMotor.automaticaAdaptativa`, solo el modo `automatica`). Usa los mismos umbrales `util`
+(confianza ≥ 70 y ≥ 60 caracteres), la misma imagen por giro (la mejorada girada), los mismos parámetros de lectura y la
+misma elección final (`puntaje`):
+1. **Orientación preferida del documento.** Si una página anterior se resolvió de forma confiable con un giro ≠ 0°, ese
+   giro se lee primero. Si es útil, termina; si no, sigue la estrategia normal sin repetirlo. El contexto se crea por
+   documento (`nuevoContextoOcr`) y nunca se comparte. Una página útil en 0° borra la preferencia; una página sin nada
+   útil no la cambia.
+2. **Original y mejorada**, como siempre; la primera útil termina.
+3. **Sondeo de orientación** sobre la mejorada reducida (`FACTOR_SONDEO_ORIENTACION = 0,5`), en el orden histórico
+   (90°, 180°, 270°). El primer sondeo útil es el ganador y corta el sondeo.
+4. **Sin evidencia** (`CARACTERES_EVIDENCIA_MINIMA = 1`, es decir, ningún carácter en la original, la mejorada NI los tres
+   sondeos): blanco o foto, sin giros completos.
+5. **Giros completos**: primero el ganador. Si no hay ganador o no resulta útil, los demás por evidencia del sondeo; es el
+   respaldo para que ningún giro legible se pierda (por ejemplo, letra pequeña que el sondeo no lee). El primero útil
+   termina.
+
+**Configuración.** `CONTINGENCIA_S3_OCR_ADAPTATIVO=true`, por defecto `false`. Solo afecta al trabajador S3; la API no lo
+usa. Sin modelo nuevo, sin OSD y sin cambiar resolución, páginas, `VERSION_EVALUADOR` ni reglas.
+
+**Métricas** (P1, solo cantidades), en la línea por lote y en el detalle:
+- `ocr_intentos` (lecturas completas);
+- `ocr_rotaciones`;
+- `ocr_orientacion_reutilizada`;
+- `ocr_pruebas_reducidas`;
+- `ocr_rotaciones_evitadas`: giros completos que la fase de giros no ejecutó, de los pendientes tras fallar 0° y la
+  mejorada.
+
+**Pruebas** (`test/ocr-adaptativo.spec.ts`, Tesseract y pdf.js reales, 23 casos). Escaneado normal, 90°, 180°, 270°,
+blanco, foto, texto corto legítimo, dos páginas con el mismo giro, normal + girada, ilegible y corrupto. En todos, estado,
+método, páginas, confianza y TEXTO son idénticos al modo histórico, con lecturas completas ≤ las del histórico. Además:
+- los tres girados extraen cédula y nombre;
+- blanco y foto pasan de 5 a 2 lecturas completas;
+- la página 2 reutiliza la orientación;
+- la orientación no pasa a otro documento.
+
+**Benchmark** (`COPIAS=4 RONDAS=3 CONFIGS=2x2,p3`). Se agregó 270°: 9 tipos × 4 = 36 documentos, 32 páginas OCR,
+promedio de 3 rondas en la máquina de desarrollo:
+
+| Configuración | docs/min | p50 ms | p95 ms | máx ms | RSS máx MB | intentos (por doc) | giros | evitados | sondeos |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| P2 2×2 | 128,5 | 2.299 | 5.711 | 6.026 | 823 | 68 (1,89) | 24 | 0 | 0 |
+| P3 2×2 + adaptativo | 134,3 | 2.539 | 5.357 | 5.702 | 799 | 52 (1,44) | 8 | 28 | 24 |
+
+Resultados: lecturas completas −23,5 %, giros completos −66,7 %, docs/min +4,5 % (con dispersión entre rondas), p95
+−6,2 % y máximo −5,4 %. Equivalencia funcional del 100 % en las 6 corridas. El tiempo total de OCR baja solo ~2 % porque
+los sondeos cuestan. En este corpus los girados son baratos para Tesseract; la ganancia esperada en Cloud Run está en
+blancos y fotos (de 5 a 2 lecturas) y en documentos de varias páginas giradas (la página 2 en 1 lectura). Se verifica
+con `ocr_rotaciones_evitadas` y `ocr_orientacion_reutilizada` en los logs.
+
+**Validación en la imagen Alpine** (la misma de Cloud Run, `docker run --cpus 4 --memory 4g --network none`, solo `/app/dist`,
+repositorio y S3 en memoria). Corpus sintético de 13 tipos × 3 = 39 documentos y 42 páginas con OCR. Incluye 270°, foto,
+texto corto legítimo, dos páginas a 180° y normal + 180°. Concurrencia 6, OCR concurrente 4, lote ×2, 3 rondas con
+orden alternado:
+
+| Configuración | docs/min | p50 ms | p95 ms | máx ms | RSS máx MB | intentos (por doc) | giros | evitados | sondeos | reutilizada |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| P2 (OCR 2 / PDF 2) | 27,3 | 10.817 | 29.013 | 32.554 | 512 | 120 (3,08) | 54 | 0 | 0 | 0 |
+| P3 (OCR 2 / PDF 2 + adaptativo) | 27,7 | 10.497 | 27.086 | 32.337 | 478 | 84 (2,15) | 24 | 42 | 48 | 3 |
+
+En Alpine el ahorro de lecturas es mayor que en la máquina de desarrollo (−30 % y −55,6 % de giros), pero el rendimiento
+casi no cambia: ×1,015 docs/min, p95 −6,6 % y tiempo total de OCR −0,7 %. Los sondeos cuestan casi lo mismo que los
+giros que evitan, salvo en blancos y fotos. Hay 0 diferencias funcionales en 6 corridas × 39 documentos. Documento a
+documento:
+- 180° pasa de 4 a 3 lecturas completas (+2 sondeos).
+- 270° queda en 3 lecturas completas, pero con 1 sondeo de más.
+- Las dos páginas a 180° pasan de 8 a 4 (orientación reutilizada).
+- Blanco y foto pasan de 5 a 2.
+- El texto corto queda en 5 lecturas, con 3 sondeos de más.
+
+Esa primera medición se hizo con el equipo cargado: corría a la vez otra construcción y todo fue unas 3 veces más
+lento. Al día siguiente se repitió con el equipo dedicado, la misma imagen, el mismo corpus y el mismo script, y la
+configuración se tomó de `CONTINGENCIA_S3_OCR_ADAPTATIVO=false|true` vía `interpretarEntrada`:
+
+| Configuración | docs/min | p50 ms | p95 ms | máx ms | RSS máx MB | intentos (por doc) | giros | evitados | sondeos | reutilizada |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| P2 | 83,4 | 3.463 | 9.214 | 10.188 | 505 | 120 (3,08) | 54 | 0 | 0 | 0 |
+| P3 | 95,0 | 3.258 | 8.059 | 8.881 | 506 | 84 (2,15) | 24 | 42 | 48 | 3 |
+
+Resultado: ×1,139 docs/min, con P3 por encima en las 3 rondas (98,0/79,3, 94,2/83,4 y 92,7/87,4). Además, p95 −12,5 %,
+máximo −12,8 % y tiempo total de OCR −10,1 %. Diferencias funcionales por campo: 0 en estado, método, clasificación,
+identificadores, datos, titular, PII, páginas, caracteres y confianza.
+
+Conclusión: P3 reduce el trabajo de OCR sin cambiar resultados. La ganancia de rendimiento es moderada y sensible a la
+carga del equipo: entre ×1,0 y ×1,14 en este corpus. En el volumen real crece con la proporción de blancos, fotos y
+documentos de varias páginas giradas.
+
+**Riesgo conocido.** Una página SIN ninguna lectura útil sigue leyendo todos los giros completos, más 3 sondeos: es más cara
+que antes. Ocurre con texto legítimo de menos de 60 caracteres o con una foto con algo de «ruido» reconocido como
+caracteres.
+
 ### 7.41 Evaluación documental S3 · etapa de rescate con IA (opción B, apagada de fábrica)
 
 **Estado: implementada y probada en local; NO desplegada ni encendida.** Su uso con documentos reales del bucket exige una
@@ -4629,6 +4733,22 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.66.0 — 2 de diciembre de 2026
+
+- P3 validado en la imagen Alpine de la API (§7.40.2), con 4 CPU, 4 GiB y sin red. Equivalencia funcional del 100 %;
+  intentos de OCR −30 % y giros −55,6 %. Con el equipo cargado, docs/min ×1,015 y p95 −6,6 %; con el equipo dedicado,
+  ×1,139 docs/min, p95 −12,5 % y P3 por encima en las 3 rondas.
+  `CONTINGENCIA_S3_OCR_ADAPTATIVO` sigue en `false` por defecto y `VERSION_EVALUADOR` sigue en `evaluacion/5`.
+
+- Trabajador S3 (§7.40.2), P3: OCR adaptativo detrás de `CONTINGENCIA_S3_OCR_ADAPTATIVO`, apagado de fábrica. Incluye
+  orientación preferida por documento, sondeo de orientación sobre imagen reducida y ningún giro completo en páginas sin
+  un solo carácter. Usa los mismos umbrales, la misma imagen por giro y la misma elección final que el modo histórico.
+- Métricas nuevas: `ocr_orientacion_reutilizada`, `ocr_pruebas_reducidas` y `ocr_rotaciones_evitadas`.
+- Benchmark P2 vs P3 (36 documentos, 3 rondas): lecturas completas −23,5 %, giros −66,7 %, docs/min +4,5 % y p95 −6 %;
+  resultados funcionales idénticos.
+- Sin cambio funcional: `VERSION_EVALUADOR` sigue en `evaluacion/5`; sin migraciones; la API no cambia.
+- Verificación: `npm test` (API) 157 suites y 3.984 pruebas; `lint` y `tsc` en verde.
 
 ### 0.65.0 — 1 de diciembre de 2026
 

@@ -103,6 +103,19 @@ export async function girarImagen(png: Buffer, grados: 90 | 180 | 270): Promise<
   return lienzo.toBuffer('image/png');
 }
 
+/**
+ * Reduce la imagen por `factor` (0–1) por dimensión. Solo para el SONDEO de orientación del OCR adaptativo (§7.40.2): la
+ * lectura completa siempre se hace sobre la imagen original.
+ */
+export async function reducirImagen(png: Buffer, factor: number): Promise<Buffer> {
+  const origen = await canvas().loadImage(png);
+  const lienzo = canvas().createCanvas(Math.max(1, Math.round(origen.width * factor)), Math.max(1, Math.round(origen.height * factor)));
+  const ctx = lienzo.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(origen, 0, 0, lienzo.width, lienzo.height);
+  return lienzo.toBuffer('image/png');
+}
+
 /** Amplía la imagen por `factor` sin pasar de `maxPixeles` (el OCR rinde mejor con trazos más gruesos; la RAM no se dispara). */
 export async function ampliarImagen(png: Buffer, factor: number, maxPixeles: number): Promise<Buffer> {
   const origen = await canvas().loadImage(png);

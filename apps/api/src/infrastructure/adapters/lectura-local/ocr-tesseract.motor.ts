@@ -5,7 +5,7 @@ import {
   LimiteLecturaLocalError, LimitesLecturaLocal, ResultadoOcrPagina, VarianteOcr,
 } from '../../../domain/ports/out/lector-documento-local.port';
 import { CajaTexto } from '../../../domain/ports/out/geometria-documento.port';
-import { ampliarImagen, girarImagen, mejorarParaOcr } from './imagen-local';
+import { ampliarImagen, girarImagen, mejorarParaOcr, reducirImagen } from './imagen-local';
 import { Semaforo, conTiempoLimite } from './semaforo';
 
 export interface TrabajadorOcr {
@@ -28,10 +28,44 @@ const CONFIANZA_SUFICIENTE = 70;
 const CARACTERES_SUFICIENTES = 60;
 const INACTIVIDAD_MS = 60_000;
 
+/**
+ * OCR ADAPTATIVO (P3, §7.40.2; solo el trabajador S3 con `CONTINGENCIA_S3_OCR_ADAPTATIVO=true`).
+ *
+ * Sondeo de orientación: los giros se prueban primero sobre la imagen mejorada reducida a este factor por dimensión
+ * (~25 % de los píxeles). La lectura completa se hace solo sobre el giro elegido, con los mismos parámetros de siempre.
+ */
+export const FACTOR_SONDEO_ORIENTACION = 0.5;
+/**
+ * «Sin evidencia de texto»: menos de este número de caracteres (sin espacios). Es decir, NINGÚN carácter.
+ * Medido sobre el corpus sintético (§7.40.2): una página blanca o una fotografía dan 0 caracteres en todas las lecturas,
+ * mientras que un texto girado 90°, 180° o 270° —aun de dos líneas cortas— da ≥ 24 caracteres (basura) en la orientación
+ * incorrecta. Solo una página sin evidencia en la original, la mejorada Y los tres sondeos se salta los giros completos.
+ */
+export const CARACTERES_EVIDENCIA_MINIMA = 1;
+
+type Giro = 90 | 180 | 270;
+const GIROS: readonly Giro[] = [90, 180, 270];
+
+/**
+ * Orientación aprendida de UN documento: se crea por documento y nunca se comparte entre documentos. Si una página se
+ * resolvió de forma confiable (umbral `util`) con un giro distinto de 0°, la siguiente página lo prueba primero.
+ */
+export interface ContextoOcrDocumento {
+  giroPreferido: Giro | null;
+}
+
 /** Conteo opcional del costo de UNA lectura (instrumentación de rendimiento): solo cantidades, nunca texto. */
 export interface MedicionOcr {
+  /** Lecturas a resolución completa. */
   intentos: number;
+  /** De ellas, con giro. */
   rotaciones: number;
+  /** Páginas resueltas con la orientación preferida del documento. */
+  orientacionReutilizada?: number;
+  /** Lecturas de sondeo sobre la imagen reducida. */
+  pruebasReducidas?: number;
+  /** Giros a resolución completa que la fase de giros NO ejecutó (de los pendientes tras fallar 0° y mejorada). */
+  rotacionesEvitadas?: number;
 }
 
 /**
@@ -152,9 +186,11 @@ export class OcrTesseractMotor {
   /**
    * Lee la imagen; si el resultado es pobre prueba, en orden, la versión con
    * contraste mejorado y los giros de 90°, 180° y 270°, y se queda con la mejor.
+   * Con `contexto` (solo el trabajador S3 con OCR adaptativo) usa `automaticaAdaptativa`.
    */
   async reconocer(
     png: Buffer, pagina: number | null, limites: LimitesLecturaLocal, variante: VarianteOcr = 'automatica', medicion?: MedicionOcr,
+    contexto?: ContextoOcrDocumento,
   ): Promise<ResultadoOcrPagina> {
     const contar = (giro: number): void => {
       if (!medicion) return;
@@ -170,9 +206,8 @@ export class OcrTesseractMotor {
           contar(0);
           return { pagina, ...(await this.leer(grande, limites, '4')), giro: 0 };
         }
+        if (contexto) return await this.automaticaAdaptativa(png, pagina, limites, contexto, contar, medicion);
         const intentos: Array<{ texto: string; confianza: number; giro: number }> = [];
-        const util = (r: { texto: string; confianza: number }): boolean =>
-          r.confianza >= CONFIANZA_SUFICIENTE && r.texto.replace(/\s+/g, '').length >= CARACTERES_SUFICIENTES;
 
         contar(0);
         const primero = await this.leer(png, limites);
@@ -187,8 +222,6 @@ export class OcrTesseractMotor {
             intentos.push({ ...(await this.leer(await girarImagen(mejorada, giro), limites)), giro });
           }
         }
-        const puntaje = (i: { texto: string; confianza: number }): number =>
-          i.confianza * Math.min(1, i.texto.replace(/\s+/g, '').length / 200);
         const mejor = intentos.reduce((a, b) => (puntaje(b) > puntaje(a) ? b : a));
         return { pagina, texto: mejor.texto, confianza: mejor.confianza, giro: mejor.giro };
       } finally {
@@ -196,4 +229,97 @@ export class OcrTesseractMotor {
       }
     });
   }
+
+  /**
+   * Modo `automatica` ADAPTATIVO (P3, §7.40.2). Mismos umbrales (`util`), misma imagen por giro (la mejorada girada),
+   * mismos parámetros de lectura y misma elección final (`puntaje`) que el modo histórico; solo evita lecturas inútiles:
+   *
+   *  1. Orientación preferida del documento (si una página anterior se resolvió girada): se lee primero; si es útil, fin.
+   *  2. Original y mejorada, como siempre; la primera útil termina.
+   *  3. Sondeo: los giros pendientes, en el orden histórico (90°, 180°, 270°), sobre la mejorada REDUCIDA; el primer
+   *     sondeo útil es el ganador y corta el sondeo.
+   *  4. Sin evidencia (0 caracteres en TODAS las lecturas y sondeos: blanco o foto) → no se leen giros completos.
+   *  5. Giros completos: primero el ganador; si no lo hay o no resulta útil, los demás por evidencia del sondeo
+   *     (respaldo: ningún giro legible se pierde). El primero útil termina.
+   */
+  private async automaticaAdaptativa(
+    png: Buffer, pagina: number | null, limites: LimitesLecturaLocal, contexto: ContextoOcrDocumento,
+    contar: (giro: number) => void, medicion?: MedicionOcr,
+  ): Promise<ResultadoOcrPagina> {
+    const sumar = (campo: 'orientacionReutilizada' | 'pruebasReducidas' | 'rotacionesEvitadas', n = 1): void => {
+      if (medicion && n > 0) medicion[campo] = (medicion[campo] ?? 0) + n;
+    };
+    const intentos: Lectura[] = [];
+    let mejoradaPendiente: Promise<Buffer> | null = null;
+    const mejorada = (): Promise<Buffer> => (mejoradaPendiente ??= mejorarParaOcr(png));
+    const leerGiro = async (giro: Giro): Promise<Lectura> => {
+      contar(giro);
+      const r: Lectura = { ...(await this.leer(await girarImagen(await mejorada(), giro), limites)), giro };
+      intentos.push(r);
+      return r;
+    };
+    const terminar = (): ResultadoOcrPagina => {
+      const mejor = intentos.reduce((a, b) => (puntaje(b) > puntaje(a) ? b : a));
+      // Solo una lectura CONFIABLE enseña la orientación; una página sin nada útil no cambia la preferencia.
+      if (util(mejor)) contexto.giroPreferido = mejor.giro === 0 ? null : (mejor.giro as Giro);
+      return { pagina, texto: mejor.texto, confianza: mejor.confianza, giro: mejor.giro };
+    };
+    const pendientes: Giro[] = [...GIROS];
+
+    // 1. Orientación preferida del documento.
+    const preferido = contexto.giroPreferido;
+    if (preferido) {
+      pendientes.splice(pendientes.indexOf(preferido), 1);
+      if (util(await leerGiro(preferido))) {
+        sumar('orientacionReutilizada');
+        return terminar();
+      }
+    }
+
+    // 2. Original y mejorada.
+    contar(0);
+    const original: Lectura = { ...(await this.leer(png, limites)), giro: 0 };
+    intentos.push(original);
+    if (util(original)) return terminar();
+    contar(0);
+    const mej: Lectura = { ...(await this.leer(await mejorada(), limites)), giro: 0 };
+    intentos.push(mej);
+    if (util(mej) || !pendientes.length) return terminar();
+
+    // 3. Sondeo de orientación sobre la imagen reducida.
+    const reducida = await reducirImagen(await mejorada(), FACTOR_SONDEO_ORIENTACION);
+    const sondeos: Lectura[] = [];
+    let ganador: Giro | null = null;
+    for (const giro of pendientes) {
+      sumar('pruebasReducidas');
+      const s: Lectura = { ...(await this.leer(await girarImagen(reducida, giro), limites)), giro };
+      sondeos.push(s);
+      if (util(s)) { ganador = giro; break; }
+    }
+
+    // 4. Blanco o fotografía: ninguna lectura ni ningún sondeo tiene un solo carácter.
+    if (!ganador && [...intentos, ...sondeos].every((r) => caracteres(r.texto) < CARACTERES_EVIDENCIA_MINIMA)) {
+      sumar('rotacionesEvitadas', pendientes.length);
+      return terminar();
+    }
+
+    // 5. Giros completos: ganador primero; respaldo por evidencia del sondeo (orden estable = histórico en empate).
+    const evidencia = (g: Giro): number => puntaje(sondeos.find((s) => s.giro === g) ?? { texto: '', confianza: 0 });
+    const orden = [...pendientes].sort((a, b) => (a === ganador ? -1 : b === ganador ? 1 : evidencia(b) - evidencia(a)));
+    let leidos = 0;
+    for (const giro of orden) {
+      leidos += 1;
+      if (util(await leerGiro(giro))) break;
+    }
+    sumar('rotacionesEvitadas', pendientes.length - leidos);
+    return terminar();
+  }
 }
+
+interface Lectura { texto: string; confianza: number; giro: number }
+const caracteres = (texto: string): number => texto.replace(/\s+/g, '').length;
+/** Lectura suficiente para no probar más (umbrales históricos del motor). */
+const util = (r: { texto: string; confianza: number }): boolean =>
+  r.confianza >= CONFIANZA_SUFICIENTE && caracteres(r.texto) >= CARACTERES_SUFICIENTES;
+/** Criterio histórico para elegir la mejor lectura: confianza ponderada por volumen de texto. */
+const puntaje = (i: { texto: string; confianza: number }): number => i.confianza * Math.min(1, caracteres(i.texto) / 200);

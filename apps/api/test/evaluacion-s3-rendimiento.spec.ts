@@ -215,7 +215,10 @@ const sinTexto = (l: LecturaContenido) => ({ ...l, texto: l.texto.length });
 describe('Evaluador S3 · reserva del hilo PDF (P2) con los mismos resultados', () => {
   it('texto y renders dentro de la reserva; el OCR después, fuera de ella', async () => {
     const { lector, eventos } = lectorFalso({ conReserva: true });
-    const m: MedicionLectura = { pdfTextoMs: 0, renderMs: 0, ocrMs: 0, paginasTexto: 0, paginasOcr: 0, ocrIntentos: 0, ocrRotaciones: 0 };
+    const m: MedicionLectura = {
+      pdfTextoMs: 0, renderMs: 0, ocrMs: 0, paginasTexto: 0, paginasOcr: 0, ocrIntentos: 0, ocrRotaciones: 0,
+      ocrOrientacionReutilizada: 0, ocrPruebasOrientacionReducida: 0, ocrRotacionesEvitadas: 0,
+    };
     const r = await new EvaluadorContenidoS3(lector, opciones).leer(PDF, 'pdf', m);
     expect(eventos).toEqual(['reserva', 'texto', 'render1', 'render2', 'libera', 'ocr1', 'ocr2']);
     expect(r).toMatchObject({ estado: 'leido', metodo: 'ocr', paginas: 2, paginasLeidas: 2 });
@@ -250,22 +253,23 @@ describe('Trabajador S3 · configuración de los pools', () => {
   const TRABAJO = { SIPRA_AMBIENTE: 'dev', DB_HOST: 'localhost', AWS_S3_CONTINGENCIA_ENABLED: 'true', CONTINGENCIA_S3_CLAVE_PII: CLAVE };
 
   it('por defecto el comportamiento histórico: 1 trabajador OCR, 1 hilo PDF, lote × 2, sin detalle', () => {
-    expect(interpretarEntrada(['trabajar'], TRABAJO)).toMatchObject({ ocrTrabajadores: 1, pdfTrabajadores: 1, factorLote: 2, metricasDetalle: false });
+    expect(interpretarEntrada(['trabajar'], TRABAJO)).toMatchObject({ ocrTrabajadores: 1, pdfTrabajadores: 1, factorLote: 2, metricasDetalle: false, ocrAdaptativo: false });
   });
 
   it('acepta la configuración objetivo y la acota (1–4 trabajadores, lote 1–8, detalle true/false)', () => {
     expect(interpretarEntrada(['trabajar'], {
       ...TRABAJO, CONTINGENCIA_S3_OCR_WORKERS: '2', CONTINGENCIA_S3_PDF_WORKERS: '2', CONTINGENCIA_S3_FACTOR_LOTE: '4', CONTINGENCIA_S3_METRICAS_DETALLE: 'true',
-    })).toMatchObject({ ocrTrabajadores: 2, pdfTrabajadores: 2, factorLote: 4, metricasDetalle: true });
+      CONTINGENCIA_S3_OCR_ADAPTATIVO: 'true',
+    })).toMatchObject({ ocrTrabajadores: 2, pdfTrabajadores: 2, factorLote: 4, metricasDetalle: true, ocrAdaptativo: true });
     for (const [k, v] of [['CONTINGENCIA_S3_OCR_WORKERS', '5'], ['CONTINGENCIA_S3_OCR_WORKERS', '0'], ['CONTINGENCIA_S3_PDF_WORKERS', '9'],
-      ['CONTINGENCIA_S3_FACTOR_LOTE', '9'], ['CONTINGENCIA_S3_METRICAS_DETALLE', 'si']]) {
+      ['CONTINGENCIA_S3_FACTOR_LOTE', '9'], ['CONTINGENCIA_S3_METRICAS_DETALLE', 'si'], ['CONTINGENCIA_S3_OCR_ADAPTATIVO', '1']]) {
       expect(() => interpretarEntrada(['trabajar'], { ...TRABAJO, [k]: v })).toThrow(EntradaTrabajadorInvalida);
     }
   });
 
   it('el punto de entrada pasa los pools explícitos al lector y las métricas al caso de uso', () => {
     const fuente = readFileSync(join(__dirname, '../src/trabajador-evaluacion-s3.ts'), 'utf8');
-    expect(fuente).toContain('new LectorDocumentoLocalAdapter(undefined, { ocrTrabajadores: entrada.ocrTrabajadores, pdfTrabajadores: entrada.pdfTrabajadores })');
+    expect(fuente).toMatch(/new LectorDocumentoLocalAdapter\(undefined, \{\s+ocrTrabajadores: entrada\.ocrTrabajadores, pdfTrabajadores: entrada\.pdfTrabajadores, ocrAdaptativo: entrada\.ocrAdaptativo,\s+\}\)/);
     expect(fuente).toContain('factorLote: entrada.factorLote');
     expect(fuente).toContain('metricasDetalle: entrada.metricasDetalle');
   });

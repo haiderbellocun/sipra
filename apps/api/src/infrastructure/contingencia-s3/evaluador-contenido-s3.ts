@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { MIME_DE_FORMATO, formatoPorFirma } from '../../domain/contingencia-s3/evaluacion-s3';
 import type { EvaluadorContenidoPort, LecturaContenido, MedicionLectura } from '../../domain/ports/out/evaluacion-s3.port';
 import type { LimitesLecturaLocal, LectorDocumentoLocalPort, PaginaRenderizada, ResultadoOcrPagina } from '../../domain/ports/out/lector-documento-local.port';
+import type { ContextoOcrDocumento, MedicionOcr } from '../adapters/lectura-local/ocr-tesseract.motor';
 import { Semaforo } from '../adapters/lectura-local/semaforo';
 
 /**
@@ -16,6 +17,8 @@ import { Semaforo } from '../adapters/lectura-local/semaforo';
  *  - Con un lector con pools (trabajador S3, §7.40): el texto y los renders de un PDF corren en UN hilo pdf.js reservado
  *    para ese documento (`conDocumentoPdf`); el OCR va después, fuera de esa reserva, en el pool de Tesseract. El
  *    resultado es el mismo que leyendo página a página (mismas páginas, mismo corte ante un fallo).
+ *  - OCR adaptativo (§7.40.2, si el lector lo tiene encendido): un contexto de orientación NUEVO por documento, compartido
+ *    solo entre SUS páginas (que se leen en orden).
  *  - `medicion` (opcional): tiempos y cantidades, nunca texto.
  */
 export interface OpcionesEvaluador {
@@ -70,7 +73,10 @@ export function textoDeOle(b: Buffer, maxCaracteres = 400_000): string {
 type LectorEvaluador = LectorDocumentoLocalPort & {
   onModuleDestroy?: () => unknown;
   conDocumentoPdf?: <T>(contenido: Buffer, tarea: () => Promise<T>) => Promise<T>;
-  ejecutarOcrMedido?: (imagen: Buffer, pagina: number | null, limites: LimitesLecturaLocal, medicion?: { intentos: number; rotaciones: number }) => Promise<ResultadoOcrPagina>;
+  ejecutarOcrMedido?: (
+    imagen: Buffer, pagina: number | null, limites: LimitesLecturaLocal, medicion?: MedicionOcr, variante?: 'automatica', contexto?: ContextoOcrDocumento,
+  ) => Promise<ResultadoOcrPagina>;
+  nuevoContextoOcr?: () => ContextoOcrDocumento | undefined;
 };
 
 const ahora = (): number => performance.now();
@@ -89,12 +95,14 @@ export class EvaluadorContenidoS3 implements EvaluadorContenidoPort {
   }
 
   /** OCR de una imagen ya preparada, midiendo tiempo, intentos y giros si hay `medicion`. */
-  private async ocrMedido(imagen: Buffer, pagina: number | null, medicion: MedicionLectura | undefined): Promise<ResultadoOcrPagina> {
+  private async ocrMedido(
+    imagen: Buffer, pagina: number | null, medicion: MedicionLectura | undefined, contexto?: ContextoOcrDocumento,
+  ): Promise<ResultadoOcrPagina> {
     const t0 = ahora();
-    const cuenta = { intentos: 0, rotaciones: 0 };
+    const cuenta: MedicionOcr = { intentos: 0, rotaciones: 0 };
     try {
       return this.lector.ejecutarOcrMedido
-        ? await this.lector.ejecutarOcrMedido(imagen, pagina, this.limites, cuenta)
+        ? await this.lector.ejecutarOcrMedido(imagen, pagina, this.limites, cuenta, 'automatica', contexto)
         : await this.lector.ejecutarOcr(imagen, pagina, this.limites);
     } finally {
       if (medicion) {
@@ -102,6 +110,9 @@ export class EvaluadorContenidoS3 implements EvaluadorContenidoPort {
         medicion.paginasOcr += 1;
         medicion.ocrIntentos += cuenta.intentos;
         medicion.ocrRotaciones += cuenta.rotaciones;
+        medicion.ocrOrientacionReutilizada += cuenta.orientacionReutilizada ?? 0;
+        medicion.ocrPruebasOrientacionReducida += cuenta.pruebasReducidas ?? 0;
+        medicion.ocrRotacionesEvitadas += cuenta.rotacionesEvitadas ?? 0;
       }
     }
   }
@@ -177,10 +188,11 @@ export class EvaluadorContenidoS3 implements EvaluadorContenidoPort {
     // OCR de las páginas rasterizadas, en orden; el primer fallo corta (no se leen las siguientes).
     const partes: string[] = [];
     const confianzas: number[] = [];
+    const contexto = this.lector.nuevoContextoOcr?.(); // de ESTE documento; nunca se reutiliza en otro
     for (let i = 0; i < fase.imagenes.length; i++) {
       const img = fase.imagenes[i];
       try {
-        const r = await this.ocr.ejecutar(() => this.ocrMedido(img.imagen, i + 1, medicion));
+        const r = await this.ocr.ejecutar(() => this.ocrMedido(img.imagen, i + 1, medicion, contexto));
         partes.push(r.texto);
         confianzas.push(r.confianza);
       } catch {
@@ -196,7 +208,7 @@ export class EvaluadorContenidoS3 implements EvaluadorContenidoPort {
     try {
       const r = await this.ocr.ejecutar(async () => {
         const img = await this.lector.prepararImagen(contenido, mime, this.limites);
-        return this.ocrMedido(img.imagen, null, medicion);
+        return this.ocrMedido(img.imagen, null, medicion, this.lector.nuevoContextoOcr?.());
       });
       return this.resultadoOcr(base, [r.texto], [r.confianza], 1, 1);
     } catch {

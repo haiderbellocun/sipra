@@ -489,7 +489,10 @@ export class EvaluacionS3UseCase {
     md.hashMs = reloj() - tHash;
     const comun = { ...base, sha256, bytesLeidos: contenido.length };
     try {
-      const medicion: MedicionLectura = { pdfTextoMs: 0, renderMs: 0, ocrMs: 0, paginasTexto: 0, paginasOcr: 0, ocrIntentos: 0, ocrRotaciones: 0 };
+      const medicion: MedicionLectura = {
+        pdfTextoMs: 0, renderMs: 0, ocrMs: 0, paginasTexto: 0, paginasOcr: 0, ocrIntentos: 0, ocrRotaciones: 0,
+        ocrOrientacionReutilizada: 0, ocrPruebasOrientacionReducida: 0, ocrRotacionesEvitadas: 0,
+      };
       const tLectura = reloj();
       let lectura: Awaited<ReturnType<EvaluadorContenidoPort['leer']>>;
       try {

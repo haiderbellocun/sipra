@@ -160,3 +160,36 @@ export async function pngQrCorrupto(texto: string): Promise<Buffer> {
   }
   return (lienzo as unknown as { toBuffer(m: string): Buffer }).toBuffer('image/png');
 }
+
+/**
+ * «Fotografía» SINTÉTICA sin texto (P3, §7.40.2): degradado, manchas de color y ruido determinista. Sirve para comprobar
+ * que el OCR adaptativo no gasta giros en una imagen sin texto y que su resultado no cambia.
+ */
+export function imagenFotografia(ancho = 1240, alto = 1000): Buffer {
+  const lienzo = canvas().createCanvas(ancho, alto);
+  const ctx = lienzo.getContext('2d') as unknown as {
+    fillStyle: string; globalAlpha: number; fillRect(...a: number[]): void; beginPath(): void; fill(): void;
+    ellipse(x: number, y: number, rx: number, ry: number, rot: number, a0: number, a1: number): void;
+  };
+  let semilla = 20261202;
+  const azar = (): number => { semilla = (semilla * 1103515245 + 12345) & 0x7fffffff; return semilla / 0x7fffffff; };
+  for (let y = 0; y < alto; y += 8) {
+    const v = Math.round(90 + (120 * y) / alto);
+    ctx.fillStyle = `rgb(${v},${Math.round(v * 0.8)},${Math.round(v * 0.6)})`;
+    ctx.fillRect(0, y, ancho, 8);
+  }
+  for (let i = 0; i < 40; i += 1) {
+    ctx.globalAlpha = 0.25 + azar() * 0.5;
+    ctx.fillStyle = `rgb(${Math.round(azar() * 255)},${Math.round(azar() * 255)},${Math.round(azar() * 255)})`;
+    ctx.beginPath();
+    ctx.ellipse(azar() * ancho, azar() * alto, 40 + azar() * 220, 30 + azar() * 160, azar() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  for (let i = 0; i < 6000; i += 1) {
+    const g = Math.round(azar() * 255);
+    ctx.fillStyle = `rgb(${g},${g},${g})`;
+    ctx.fillRect(Math.floor(azar() * ancho), Math.floor(azar() * alto), 2, 2);
+  }
+  return (lienzo as unknown as { toBuffer(m: string): Buffer }).toBuffer('image/png');
+}

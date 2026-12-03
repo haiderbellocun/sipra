@@ -147,7 +147,7 @@ GitHub Actions.
 
 ```bash
 npm run lint                  # API y web: 0 advertencias
-npm test                      # API: 156 suites, 3.961 pruebas (en equipos con poca RAM: npm run test --workspace=@sipra/api -- --maxWorkers=2)
+npm test                      # API: 157 suites, 3.984 pruebas (en equipos con poca RAM: npm run test --workspace=@sipra/api -- --maxWorkers=2)
 npm run test:web              # frontend (node --test + esbuild) y typecheck de sus pruebas
 npm run test:aislamiento      # condición de despliegue
 npm run build                 # API y web
