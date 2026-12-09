@@ -35,7 +35,7 @@ export class TrabajadorEvaluacionS3 implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    this.deteniendo = true;
+    this.detener();
     if (this.intervalo) clearInterval(this.intervalo);
     for (let i = 0; i < 300 && this.ocupado; i++) await new Promise((r) => setTimeout(r, 100));
     if (this.actual) await this.repo.liberarArriendo(this.actual, this.dueno).catch(() => undefined);
@@ -43,6 +43,8 @@ export class TrabajadorEvaluacionS3 implements OnModuleInit, OnModuleDestroy {
 
   detener(): void {
     this.deteniendo = true;
+    // Con la cola continua (P4) el paso en curso deja de tomar documentos y vacía lo ya calculado (cierre ordenado).
+    this.casoDeUso.solicitarDetencion();
   }
 
   async despertar(): Promise<void> {

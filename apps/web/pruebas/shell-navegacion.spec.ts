@@ -65,7 +65,9 @@ describe('Shell · la barra lateral es solo navegación', () => {
 describe('Navegación · grupos, orden y visibilidad por perfil', () => {
   it('grupos en orden: Principal, Operación, Análisis, Validación, Gestión, Soporte', () => {
     assert.deepEqual(NAVEGACION.map((g) => g.etiqueta), ['Principal', 'Operación', 'Análisis', 'Validación', 'Gestión', 'Soporte']);
-    assert.match(estilos, /\.g-tit \{[^}]*font: 600 11px\/18px[^}]*text-transform: uppercase/); // discretos, sin tarjetas
+    // Discretos, sin tarjetas: más pequeños, más espaciados y con menos contraste que las entradas.
+    assert.match(estilos, /\.g-tit \{[^}]*font: 600 10\.5px\/16px[^}]*letter-spacing: \.16em; text-transform: uppercase/);
+    assert.match(estilos, /\.grupo \+ \.grupo \{ margin-top: 22px; \}/);
   });
   it('Gestión NO va después de Soporte', () => {
     const ids = NAVEGACION.map((g) => g.id);
@@ -161,7 +163,7 @@ describe('Shell · responsive, contraída y teclado', () => {
     assert.match(shell, /alCerrarCajon\(\): void \{ this\.botonMenu\(\)\.nativeElement\.focus/);
     assert.doesNotMatch(plantilla, /barra-inf/);
   });
-  it('foco visible en enlaces y botones del armazón; estado activo sin brillo', () => {
+  it('foco visible en enlaces y botones del armazón; el brillo del activo vive solo en el nodo', () => {
     assert.match(estilos, /\.nav a:focus-visible \{ outline: 2px solid/);
     assert.match(estilos, /\.icono-btn:focus-visible \{ outline: 2px solid/);
     assert.doesNotMatch(/\.nav a\.activo[^}]*\}/.exec(estilos)?.[0] ?? '', /box-shadow/);
@@ -172,5 +174,32 @@ describe('Shell · responsive, contraída y teclado', () => {
   });
   it('Validación documental descuenta la barra superior en su alto completo', () => {
     assert.match(vd, /height:calc\(100dvh - var\(--alto-cinta, 0px\) - var\(--alto-barra, 0px\) - 16px\)/);
+  });
+});
+
+describe('Shell · marca SIPRA y ruta activa «recibiendo señal»', () => {
+  it('cabecera: logo horizontal; contraída, solo el isotipo centrado; el cajón móvil usa el horizontal', () => {
+    assert.match(lateral, /<a class="logo" routerLink="\/inicio" aria-label="SIPRA · Prácticas · CUN, ir al inicio">\s*<sipra-marca \[variante\]="colapsada\(\) \? 'isotipo' : 'horizontal'" \/>/);
+    assert.match(plantilla, /<dialog #cajon[\s\S]*<sipra-marca variante="horizontal" \/>/);
+    assert.match(estilos, /:host\(\.colapsada\) \.lateral \.lat-cab \{ justify-content: center; padding: 0; \}/);
+    assert.doesNotMatch(plantilla, /viewBox="0 0 120 120"/); // la S genérica anterior ya no existe
+  });
+  it('el menú (oscuro en ambos temas) fija la marca en su versión para fondo oscuro', () => {
+    assert.match(estilos, /\.lateral, dialog\.cajon-nav \{\s*--marca-trazo-a: var\(--p-marca-luz\); --marca-trazo-b: var\(--p-marca-media\);/);
+  });
+  it('entradas de 42 px (40–44), iconos de 20 px; activo con fondo translúcido, señal vertical y nodo de 6 px', () => {
+    assert.match(estilos, /\.nav a \{[^}]*min-height: 42px;/);
+    assert.match(estilos, /\.nav svg \{ width: 20px; height: 20px;/);
+    assert.match(estilos, /\.nav a\.activo \{[^}]*color-mix\(in srgb, var\(--signal-active\) 13%, transparent\)/);
+    assert.match(estilos, /\.nav a::before \{[^}]*width: 2px;[^}]*opacity: 0;/);
+    assert.match(estilos, /\.nav a::after \{[^}]*width: 6px; height: 6px;[^}]*box-shadow: 0 0 8px/);
+    assert.match(estilos, /\.nav a\.activo::before, \.nav a\.activo::after \{ opacity: 1; \}/);
+  });
+  it('hover: desplazamiento de 2 px como máximo, sin zoom ni rebote; con movimiento reducido, nada se desplaza', () => {
+    const hover = /\.nav a:hover \{[^}]*\}/.exec(estilos)?.[0] ?? '';
+    assert.match(hover, /transform: translateX\(2px\)/);
+    assert.doesNotMatch(estilos, /\.nav a[^{]*\{[^}]*scale\(/);
+    assert.match(estilos, /\.nav a:hover::before \{ opacity: \.45; \}/);
+    assert.match(estilos, /@media \(prefers-reduced-motion: reduce\) \{ \.nav a, \.nav a::before, \.nav a::after \{ transition: none; \} \.nav a:hover \{ transform: none; \} \}/);
   });
 });

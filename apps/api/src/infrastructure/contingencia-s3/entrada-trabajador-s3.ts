@@ -64,6 +64,19 @@ export interface EntradaTrabajadorS3 {
   metricasDetalle: boolean;
   /** `CONTINGENCIA_S3_OCR_ADAPTATIVO` (P3, §7.40.2): orientación por documento, sondeo reducido, sin giros en blancos. Por defecto, no. */
   ocrAdaptativo: boolean;
+  /**
+   * `CONTINGENCIA_S3_COLA_CONTINUA` (P4, §7.40.3): cola continua en vez de lotes con barrera. Por defecto, no.
+   * `persistirCada` (K) y `persistirMs` (T): el único escritor vacía el micro-lote al juntar K resultados o cuando el más
+   * viejo cumple T ms.
+   */
+  colaContinua: boolean;
+  persistirCada: number;
+  persistirMs: number;
+  /**
+   * `CONTINGENCIA_S3_CARRIL_LENTO` (P5, §7.40.3; exige P4): un documento que supera `ms` en proceso pasa a un carril
+   * aparte (máximo `max` a la vez) y libera su espacio. Nunca se cancela ni cambia su resultado. `null` = apagado.
+   */
+  carrilLento: { ms: number; max: number } | null;
   /** Solo con `rescatar-ia`: límites de costo y ritmo de la etapa de rescate. */
   rescate: { concurrencia: number; maxDocumentos: number; presupuestoUsd: number; maxIntentos: number } | null;
 }
@@ -165,7 +178,25 @@ export function interpretarEntrada(argv: readonly string[], env: Entorno): Entra
     factorLote: entero(env, 'CONTINGENCIA_S3_FACTOR_LOTE', 2, 1, 8),
     metricasDetalle: booleano(env, 'CONTINGENCIA_S3_METRICAS_DETALLE', false),
     ocrAdaptativo: booleano(env, 'CONTINGENCIA_S3_OCR_ADAPTATIVO', false),
+    ...reglasCola(env),
     rescate,
+  };
+}
+
+/** P4/P5: interruptores apagados de fábrica; el carril lento solo tiene sentido sobre la cola continua. */
+function reglasCola(env: Entorno): Pick<EntradaTrabajadorS3, 'colaContinua' | 'persistirCada' | 'persistirMs' | 'carrilLento'> {
+  const colaContinua = booleano(env, 'CONTINGENCIA_S3_COLA_CONTINUA', false);
+  const lento = booleano(env, 'CONTINGENCIA_S3_CARRIL_LENTO', false);
+  if (lento && !colaContinua) {
+    throw new EntradaTrabajadorInvalida('CONTINGENCIA_S3_CARRIL_LENTO=true exige CONTINGENCIA_S3_COLA_CONTINUA=true (el carril lento es parte de la cola continua)');
+  }
+  return {
+    colaContinua,
+    persistirCada: entero(env, 'CONTINGENCIA_S3_PERSISTIR_CADA', 6, 1, 48),
+    persistirMs: entero(env, 'CONTINGENCIA_S3_PERSISTIR_MS', 10_000, 1000, 60_000),
+    carrilLento: lento
+      ? { ms: entero(env, 'CONTINGENCIA_S3_CARRIL_LENTO_MS', 30_000, 5000, 600_000), max: entero(env, 'CONTINGENCIA_S3_CARRIL_LENTO_MAX', 2, 1, 4) }
+      : null,
   };
 }
 

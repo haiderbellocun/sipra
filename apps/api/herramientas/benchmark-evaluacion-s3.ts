@@ -11,6 +11,7 @@
  *   (opcional) COPIAS=3 (copias de cada tipo de documento), CONCURRENCIA=6, OCR_CONCURRENCIA=4, CONFIGS=actual,1x1,2x2,3x2,2x2l4,p3
  *   RONDAS=1 (repite la lista de configuraciones; las diferencias se comparan siempre contra la PRIMERA corrida)
  *   P3 (§7.40.2): CONFIGS=2x2,p3 RONDAS=3 compara P2 contra P2 + OCR adaptativo.
+ *   P4/P5 (§7.40.3): CONFIGS=p3,p4,p4p5 RONDAS=3 compara lotes con barrera, cola continua y carril lento.
  * La máquina de desarrollo NO es Cloud Run (4 vCPU): las cifras sirven para comparar configuraciones entre sí.
  */
 import { execFileSync } from 'node:child_process';
@@ -27,7 +28,10 @@ const CONCURRENCIA = Number(process.env.CONCURRENCIA ?? 6);
 const OCR_CONCURRENCIA = Number(process.env.OCR_CONCURRENCIA ?? 4);
 const MAX_PAGINAS_OCR = 2;
 
-interface Config { nombre: string; descripcion: string; ocr: number | null; pdf: number | null; factorLote: number; adaptativo?: boolean }
+interface Config {
+  nombre: string; descripcion: string; ocr: number | null; pdf: number | null; factorLote: number; adaptativo?: boolean;
+  colaContinua?: boolean; carrilLento?: { ms: number; max: number };
+}
 const TODAS: Config[] = [
   { nombre: 'actual', descripcion: 'lector sin pools (como el Job hoy: 1 motor Tesseract, 1 hilo pdf.js)', ocr: null, pdf: null, factorLote: 2 },
   { nombre: '1x1', descripcion: 'baseline A: pools OCR 1 / PDF 1', ocr: 1, pdf: 1, factorLote: 2 },
@@ -35,6 +39,9 @@ const TODAS: Config[] = [
   { nombre: '3x2', descripcion: 'P2 C: pools OCR 3 / PDF 2', ocr: 3, pdf: 2, factorLote: 2 },
   { nombre: '2x2l4', descripcion: 'P2 B + lote = concurrencia × 4', ocr: 2, pdf: 2, factorLote: 4 },
   { nombre: 'p3', descripcion: 'P3: pools OCR 2 / PDF 2 + OCR adaptativo', ocr: 2, pdf: 2, factorLote: 2, adaptativo: true },
+  { nombre: 'p4', descripcion: 'P4: P3 + cola continua (sin barrera de lote)', ocr: 2, pdf: 2, factorLote: 2, adaptativo: true, colaContinua: true },
+  { nombre: 'p4p5', descripcion: 'P4 + P5: carril lento (CARRIL_LENTO_MS, máx. 2)', ocr: 2, pdf: 2, factorLote: 2, adaptativo: true, colaContinua: true,
+    carrilLento: { ms: Number(process.env.CARRIL_LENTO_MS ?? 20_000), max: 2 } },
 ];
 const RONDAS = Math.max(1, Number(process.env.RONDAS ?? 1));
 const CONFIGS = (process.env.CONFIGS ?? TODAS.map((c) => c.nombre).join(',')).split(',').map((n) => TODAS.find((c) => c.nombre === n.trim())!).filter(Boolean);
@@ -87,6 +94,7 @@ async function correr(cfg: Config, docs: Awaited<ReturnType<typeof corpus>>) {
   const lineas: string[] = [];
   const { uc, repo, cifrador, s3 } = montarCola(evaluador, {
     concurrencia: CONCURRENCIA, factorLote: cfg.factorLote, alMedir: (l) => lineas.push(l), metricasDetalle: true,
+    colaContinua: cfg.colaContinua === true, carrilLento: cfg.carrilLento ?? null,
   });
   for (const d of docs) repo.agregar({ nombre: d.nombre, extension: d.extension, contenido: d.contenido });
 

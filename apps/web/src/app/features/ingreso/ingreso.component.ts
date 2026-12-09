@@ -4,6 +4,7 @@ import { SesionService } from '@core/auth/sesion.service';
 import { ModoAutenticacion, PerfilDisponible, UsuarioDePerfil } from '@core/models/modelos';
 import { entorno } from '../../../environments/environment';
 import { ControlTemaComponent } from '@shared/components/control-tema.component';
+import { MarcaComponent } from '@shared/components/marca.component';
 import { SignalFieldComponent } from './signal-field.component';
 import { lanzarTransicionEntrada } from './transicion-entrada';
 import { debeMostrarUsuariosDePrueba } from './usuarios-prueba';
@@ -21,7 +22,7 @@ import { debeMostrarUsuariosDePrueba } from './usuarios-prueba';
   selector: 'sipra-ingreso',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [SignalFieldComponent, ControlTemaComponent],
+  imports: [SignalFieldComponent, ControlTemaComponent, MarcaComponent],
   styles: [`
     :host {
       display: block; position: relative; min-height: 100dvh; overflow-x: clip; isolation: isolate;
@@ -67,15 +68,9 @@ import { debeMostrarUsuariosDePrueba } from './usuarios-prueba';
     .marca, .titular, .panel, .cabecera-der, .tema-acceso { pointer-events: auto; }
     .visual-slot { display: contents; --sf-z: -1; }
 
-    /* Marca: cuadrado de 36 px con esquinas cortadas (9 px) y «S» de 22 px; SIPRA 24/31 ls 2 %; «Prácticas · CUN» 12 px. */
-    .marca { position: absolute; left: 40px; top: 36px; width: 180px; height: 48px; }
-    .marca-simbolo {
-      position: absolute; left: 0; top: 0; width: 36px; height: 36px; display: grid; place-items: center; padding-top: 1px;
-      background: #3fd6c0; color: #04201c; font: 600 22px/1 var(--fuente);
-      clip-path: polygon(0 9px, 9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
-    }
-    .marca-nombre { position: absolute; left: 48px; top: 4px; font: 600 24px/31px var(--fuente); letter-spacing: .02em; color: var(--text-primary); white-space: nowrap; }
-    .marca-sub { position: absolute; left: 48px; top: 32px; font: 400 12px/16px var(--fuente); color: var(--text-muted); white-space: nowrap; }
+    /* Marca: logo SIPRA horizontal aprobado (símbolo de 40 px + «SIPRA»), en la esquina superior izquierda. */
+    .marca { position: absolute; left: 40px; top: 32px; margin: 0; }
+    .marca sipra-marca { --marca-alto: 40px; }
 
     /* Control de tema (Kit V3) a la derecha de la cabecera; los metadatos se corren 48 px para dejarle sitio. */
     .tema-acceso { position: absolute; right: 40px; top: 38px; }
@@ -106,18 +101,23 @@ import { debeMostrarUsuariosDePrueba } from './usuarios-prueba';
 
     .cta-envoltura { margin-top: 32px; filter: drop-shadow(0 0 16px color-mix(in srgb, var(--action-primary) calc(var(--l-boton-glow) * 100%), transparent)); }
     .cta {
-      width: 100%; height: 48px; padding: 0 22px 0 28px; border: 0; cursor: pointer;
-      display: flex; align-items: center; justify-content: space-between; gap: var(--space-8);
+      width: 100%; min-height: 48px; padding: 6px 16px 6px 10px; border: 0; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
       font: 600 15px/20px var(--fuente); background: var(--action-primary); color: var(--action-on-primary);
       clip-path: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
       transition: background var(--motion-fast) var(--ease-out);
     }
-    .cta svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    .cta .flecha-cta { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    .cta .texto-cta { flex: 1 1 auto; min-width: 0; text-align: left; line-height: 1.25; letter-spacing: -.005em; text-wrap: balance; } /* en anchos estrechos pasa a dos líneas: nunca se trunca */
+    /* Logo oficial multicolor de Google (local, sin recolorear) sobre su fondo blanco, como piden sus pautas de marca. */
+    .cta .google { width: 28px; height: 28px; flex: none; display: grid; place-items: center; background: #ffffff; border-radius: 4px; }
+    .cta .google svg { width: 18px; height: 18px; display: block; }
+    .reintentar { padding: 0 var(--space-24); }
     .cta:hover:not(:disabled) { background: var(--action-primary-hover); }
     /* El chaflán recortaría el anillo de foco: mientras tiene foco se muestra completo. */
     .cta:focus-visible { clip-path: none; outline: 2px solid var(--foco); outline-offset: 3px; }
     .cta:disabled { opacity: .6; cursor: not-allowed; }
-    .reintentar { width: auto; justify-content: center; padding: 0 var(--space-24); }
+    .reintentar { width: auto; justify-content: center; }
 
     .estado { margin: 12px 0 0; font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.55; }
 
@@ -190,15 +190,17 @@ import { debeMostrarUsuariosDePrueba } from './usuarios-prueba';
     }
 
     /* ── < 1024: marca · titular · visual compacto · acceso (una columna, sin solapes) ── */
+    /* < 1024: marca · ACCESO primero (jerarquía funcional) · titular · franja compacta del campo (sin solaparse con texto). */
     @media (width < 1024px) {
-      .escena { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: var(--space-16); padding: var(--space-24) var(--space-16) var(--space-32); }
+      .escena { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: var(--space-20); padding: var(--space-24) var(--space-16) var(--space-32); }
       .marca { position: relative; left: auto; top: auto; grid-row: 1; }
+      .marca sipra-marca { --marca-alto: 34px; }
       .cabecera-der { display: none; }
       .tema-acceso { position: relative; right: auto; top: auto; grid-row: 1; justify-self: end; align-self: center; }
-      .titular { position: static; grid-row: 2; --h: clamp(32px, 9vw, 52px); }
+      .panel { position: relative; right: auto; top: auto; translate: none; grid-row: 2; width: min(100%, 520px); justify-self: center; min-height: 0; padding: var(--space-24) var(--space-20); }
+      .titular { position: static; grid-row: 3; --h: clamp(30px, 8.4vw, 52px); justify-self: center; width: min(100%, 520px); }
       .titular .sub, .titular .pie { display: none; }
-      .visual-slot { display: block; position: relative; grid-row: 3; height: clamp(190px, 52vw, 300px); margin-inline: calc(var(--space-16) * -1); pointer-events: none; }
-      .panel { position: relative; right: auto; top: auto; translate: none; grid-row: 4; width: min(100%, 520px); justify-self: center; min-height: 0; padding: var(--space-24) var(--space-20); }
+      .visual-slot { display: block; position: relative; grid-row: 4; height: clamp(130px, 34vw, 220px); margin-inline: calc(var(--space-16) * -1); pointer-events: none; opacity: .8; }
       .pie-panel { margin-top: var(--space-20); }
       .lista { left: 0; right: 0; }
     }
@@ -209,9 +211,7 @@ import { debeMostrarUsuariosDePrueba } from './usuarios-prueba';
       <div class="visual-slot" aria-hidden="true"><sipra-signal-field /></div>
 
       <header class="marca">
-        <span class="marca-simbolo" aria-hidden="true">S</span>
-        <span class="marca-nombre">SIPRA</span>
-        <span class="marca-sub">Prácticas · CUN</span>
+        <sipra-marca variante="horizontal" etiqueta="SIPRA · Prácticas · CUN" />
       </header>
       <p class="cabecera-der">ACCESO INSTITUCIONAL&nbsp;&nbsp;·&nbsp;&nbsp;ES-CO</p>
       <sipra-control-tema class="tema-acceso" variante="icono" />
@@ -244,8 +244,16 @@ import { debeMostrarUsuariosDePrueba } from './usuarios-prueba';
           <p class="texto">Usa tu cuenta institucional. Tu sesión se asocia a tu rol y a las escuelas que gestionas.</p>
           <div class="cta-envoltura">
             <button type="button" class="cta" (click)="entrarConWorkspace()">
-              <span>Continuar con Google Workspace</span>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+              <span class="google" aria-hidden="true">
+                <svg viewBox="0 0 48 48" focusable="false">
+                  <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+                  <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+                  <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+                  <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+                </svg>
+              </span>
+              <span class="texto-cta">Continuar con Google Workspace</span>
+              <svg class="flecha-cta" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
             </button>
           </div>
 

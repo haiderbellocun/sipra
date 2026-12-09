@@ -6,7 +6,7 @@ import type { EstadoValidacion } from '../../../../domain/contingencia-s3/valida
 import { definicionDe } from '../../../../domain/entities/parametro.entity';
 import {
   CambiosEjecucion, CarpetaParaValidar, DetalleCarpeta, ReglaGuardada, ResultadoValidacionParaGuardar, DocumentoEnCola, EjecucionActivaError, EjecucionEvaluacion, EvaluacionS3RepositorioPort, EvidenciasCarpeta,
-  FiltroCarpetas, IdentidadParaGuardar, MetricasLote, ObjetoCarpeta, ObjetoDescubierto, Paginado, ResultadoEvaluacionDocumento, ResultadoPagina,
+  FiltroCarpetas, IdentidadParaGuardar, MetricasLote, MicroLoteContenido, RegistroContinuoInconsistente, ObjetoCarpeta, ObjetoDescubierto, Paginado, ResultadoEvaluacionDocumento, ResultadoPagina,
   ResumenCarpeta, ResumenCarpetas, CandidatoRescate, EstadoRescateS3, RescateIaS3RepositorioPort, RescateReclamado, ResultadoRescateParaGuardar, ResumenRescates,
 } from '../../../../domain/ports/out/evaluacion-s3.port';
 import { VERSION_RESCATE_S3 } from '../../../../domain/contingencia-s3/rescate-ia-s3';
@@ -324,40 +324,73 @@ export class EvaluacionS3PostgresAdapter implements EvaluacionS3RepositorioPort,
       const [ej] = filas(await m.query('SELECT 1 FROM contingencia_s3.ejecuciones WHERE id = $1 AND lease_dueno = $2 FOR UPDATE', [id, dueno]));
       if (!ej) return false;
       if (rs.length) {
-        await m.query(
-          `UPDATE contingencia_s3.objetos o SET estado_proceso = t.estado, evaluado_en = now(), formato_real = t.formato, mime = coalesce(t.mime, o.mime),
-             lectura_metodo = t.lectura, lectura_calidad = t.calidad, paginas = t.paginas, paginas_leidas = t.leidas, caracteres = t.caracteres,
-             confianza_ocr = t.conf, sha256_contenido = t.sha, duracion_ms = t.dur, error_codigo = t.err, datos = t.datos::jsonb, pii_cifrada = t.pii,
-             identificaciones_hmac = string_to_array(coalesce(t.hmacs, ''), ',')::text[], identificacion_titular = t.titular, identificacion_multiple = t.multiple,
-             tipo_documental = coalesce(t.tipo, o.tipo_documental), clasificacion_metodo = coalesce(t.cmetodo, o.clasificacion_metodo),
-             clasificacion_confianza = coalesce(t.cconf, o.clasificacion_confianza),
-             clasificacion_evidencia = CASE WHEN t.tipo IS NULL THEN o.clasificacion_evidencia ELSE string_to_array(t.cevid, ',')::text[] END,
-             clasificador_version = CASE WHEN t.tipo IS NULL THEN o.clasificador_version ELSE $2 END,
-             validacion_estado = 'pendiente'
-            FROM unnest($1::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::int[], $9::int[], $10::int[], $11::numeric[], $12::text[],
-                        $13::int[], $14::text[], $15::text[], $16::bytea[], $17::text[], $18::bool[], $19::bool[], $20::text[], $21::text[], $22::text[], $23::text[])
-                 AS t(id, estado, formato, mime, lectura, calidad, paginas, leidas, caracteres, conf, sha, dur, err, datos, pii, hmacs, titular, multiple,
-                      tipo, cmetodo, cconf, cevid)
-           WHERE o.id = t.id`,
-          [rs.map((r) => r.objetoId), VERSION_CLASIFICADOR, rs.map((r) => r.estado), rs.map((r) => r.formatoReal), rs.map((r) => r.mime), rs.map((r) => r.lecturaMetodo),
-            rs.map((r) => r.lecturaCalidad), rs.map((r) => r.paginas), rs.map((r) => r.paginasLeidas), rs.map((r) => r.caracteres), rs.map((r) => r.confianzaOcr),
-            rs.map((r) => r.sha256), rs.map((r) => r.duracionMs), rs.map((r) => r.errorCodigo), rs.map((r) => (r.datos ? JSON.stringify(r.datos) : null)),
-            rs.map((r) => r.piiCifrada), rs.map((r) => r.identificacionesHmac.join(',') || null), rs.map((r) => r.titular), rs.map((r) => r.multiple),
-            rs.map((r) => r.clasificacion?.tipo ?? null), rs.map((r) => r.clasificacion?.metodo ?? null), rs.map((r) => r.clasificacion?.confianza ?? null),
-            rs.map((r) => r.clasificacion?.evidencia.join(',') ?? null)]);
-        const porCarpeta = new Map<string, { ev: number; er: number }>();
-        for (const r of rs) {
-          const x = porCarpeta.get(r.carpetaId) ?? { ev: 0, er: 0 };
-          x.ev += 1; if (r.estado === 'error') x.er += 1;
-          porCarpeta.set(r.carpetaId, x);
-        }
-        await m.query(
-          `UPDATE contingencia_s3.carpetas c SET documentos_evaluados = c.documentos_evaluados + t.ev, documentos_error = c.documentos_error + t.er
-             FROM unnest($1::uuid[], $2::int[], $3::int[]) AS t(id, ev, er) WHERE c.id = t.id`,
-          [[...porCarpeta.keys()], [...porCarpeta.values()].map((x) => x.ev), [...porCarpeta.values()].map((x) => x.er)]);
+        await this.actualizarObjetosEvaluados(m, rs, false, id);
+        await this.sumarEvaluadosPorCarpeta(m, rs);
       }
       return this.guardarCon(m, id, dueno, cambios, segundosArriendo, 0, metricas);
     });
+  }
+
+  async registrarMicroLote(id: string, dueno: string, lote: MicroLoteContenido, metricas: MetricasLote, cambios: CambiosEjecucion, segundosArriendo: number): Promise<boolean> {
+    return this.ds.transaction(async (m) => {
+      const [ej] = filas(await m.query('SELECT 1 FROM contingencia_s3.ejecuciones WHERE id = $1 AND lease_dueno = $2 FOR UPDATE', [id, dueno]));
+      if (!ej) return false;
+      const rs = lote.resultados;
+      if (rs.length) {
+        const hechas = await this.actualizarObjetosEvaluados(m, rs, true, id);
+        // Un resultado de un documento que ya no está «leyendo» (otro proceso lo recuperó) no se cuenta dos veces: se revierte todo.
+        if (hechas.length !== rs.length) throw new RegistroContinuoInconsistente();
+        await this.sumarEvaluadosPorCarpeta(m, rs);
+      }
+      for (const [ids, sql] of [
+        [lote.devolver, `UPDATE contingencia_s3.objetos SET estado_proceso = 'pendiente_contenido', intentos = greatest(0, intentos - 1)
+                          WHERE id = ANY($1::uuid[]) AND ultima_ejecucion_id = $2 AND estado_proceso = 'leyendo' RETURNING 1`],
+        [lote.reintentar, `UPDATE contingencia_s3.objetos SET estado_proceso = 'pendiente_contenido'
+                             WHERE id = ANY($1::uuid[]) AND ultima_ejecucion_id = $2 AND estado_proceso = 'leyendo' RETURNING 1`],
+      ] as const) {
+        if (ids.length && filas(await m.query(sql, [ids, id])).length !== ids.length) throw new RegistroContinuoInconsistente();
+      }
+      return this.guardarCon(m, id, dueno, cambios, segundosArriendo, 0, metricas);
+    });
+  }
+
+  /** UPDATE de los objetos evaluados. `soloLeyendo` (P4): solo filas de la ejecución que siguen «leyendo». */
+  private async actualizarObjetosEvaluados(m: EntityManager, rs: ResultadoEvaluacionDocumento[], soloLeyendo: boolean, ejecucionId: string): Promise<Record<string, unknown>[]> {
+    return filas(await m.query(
+        `UPDATE contingencia_s3.objetos o SET estado_proceso = t.estado, evaluado_en = now(), formato_real = t.formato, mime = coalesce(t.mime, o.mime),
+           lectura_metodo = t.lectura, lectura_calidad = t.calidad, paginas = t.paginas, paginas_leidas = t.leidas, caracteres = t.caracteres,
+           confianza_ocr = t.conf, sha256_contenido = t.sha, duracion_ms = t.dur, error_codigo = t.err, datos = t.datos::jsonb, pii_cifrada = t.pii,
+           identificaciones_hmac = string_to_array(coalesce(t.hmacs, ''), ',')::text[], identificacion_titular = t.titular, identificacion_multiple = t.multiple,
+           tipo_documental = coalesce(t.tipo, o.tipo_documental), clasificacion_metodo = coalesce(t.cmetodo, o.clasificacion_metodo),
+           clasificacion_confianza = coalesce(t.cconf, o.clasificacion_confianza),
+           clasificacion_evidencia = CASE WHEN t.tipo IS NULL THEN o.clasificacion_evidencia ELSE string_to_array(t.cevid, ',')::text[] END,
+           clasificador_version = CASE WHEN t.tipo IS NULL THEN o.clasificador_version ELSE $2 END,
+           validacion_estado = 'pendiente'
+          FROM unnest($1::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::int[], $9::int[], $10::int[], $11::numeric[], $12::text[],
+                      $13::int[], $14::text[], $15::text[], $16::bytea[], $17::text[], $18::bool[], $19::bool[], $20::text[], $21::text[], $22::text[], $23::text[])
+               AS t(id, estado, formato, mime, lectura, calidad, paginas, leidas, caracteres, conf, sha, dur, err, datos, pii, hmacs, titular, multiple,
+                    tipo, cmetodo, cconf, cevid)
+         WHERE o.id = t.id${soloLeyendo ? ` AND o.estado_proceso = 'leyendo' AND o.ultima_ejecucion_id = $24` : ''}
+         RETURNING o.id, o.carpeta_id`,
+        [rs.map((r) => r.objetoId), VERSION_CLASIFICADOR, rs.map((r) => r.estado), rs.map((r) => r.formatoReal), rs.map((r) => r.mime), rs.map((r) => r.lecturaMetodo),
+          rs.map((r) => r.lecturaCalidad), rs.map((r) => r.paginas), rs.map((r) => r.paginasLeidas), rs.map((r) => r.caracteres), rs.map((r) => r.confianzaOcr),
+          rs.map((r) => r.sha256), rs.map((r) => r.duracionMs), rs.map((r) => r.errorCodigo), rs.map((r) => (r.datos ? JSON.stringify(r.datos) : null)),
+          rs.map((r) => r.piiCifrada), rs.map((r) => r.identificacionesHmac.join(',') || null), rs.map((r) => r.titular), rs.map((r) => r.multiple),
+          rs.map((r) => r.clasificacion?.tipo ?? null), rs.map((r) => r.clasificacion?.metodo ?? null), rs.map((r) => r.clasificacion?.confianza ?? null),
+          rs.map((r) => r.clasificacion?.evidencia.join(',') ?? null), ...(soloLeyendo ? [ejecucionId] : [])]));
+  }
+
+  private async sumarEvaluadosPorCarpeta(m: EntityManager, rs: ResultadoEvaluacionDocumento[]): Promise<void> {
+    const porCarpeta = new Map<string, { ev: number; er: number }>();
+    for (const r of rs) {
+      const x = porCarpeta.get(r.carpetaId) ?? { ev: 0, er: 0 };
+      x.ev += 1; if (r.estado === 'error') x.er += 1;
+      porCarpeta.set(r.carpetaId, x);
+    }
+    await m.query(
+      `UPDATE contingencia_s3.carpetas c SET documentos_evaluados = c.documentos_evaluados + t.ev, documentos_error = c.documentos_error + t.er
+         FROM unnest($1::uuid[], $2::int[], $3::int[]) AS t(id, ev, er) WHERE c.id = t.id`,
+      [[...porCarpeta.keys()], [...porCarpeta.values()].map((x) => x.ev), [...porCarpeta.values()].map((x) => x.er)]);
   }
 
   async devolverACola(ids: string[]): Promise<void> {

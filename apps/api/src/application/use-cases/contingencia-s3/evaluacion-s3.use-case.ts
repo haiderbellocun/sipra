@@ -14,7 +14,7 @@ import type { LectorContingenciaS3Port, PaginaContingenciaS3 } from '../../../do
 import { VERSION_VALIDACION } from '../../../domain/contingencia-s3/validacion-historica-s3';
 import { validarConRescate } from '../../../domain/contingencia-s3/rescate-ia-s3';
 import type { MedicionLectura, ResultadoValidacionParaGuardar } from '../../../domain/ports/out/evaluacion-s3.port';
-import { MetricasDocumentoS3, lineaMetricasDocumento, lineaMetricasLote, metricasVacias } from '../../../domain/contingencia-s3/metricas-lectura-s3';
+import { ContextoColaS3, MetricasDocumentoS3, lineaMetricasCola, lineaMetricasDocumento, lineaMetricasLote, metricasVacias } from '../../../domain/contingencia-s3/metricas-lectura-s3';
 import { clasificarDocumentoArl, analizarCertificadoArl } from '../../../domain/services/clasificacion-documental-arl.domain-service';
 import { clasificarDocumentoEps } from '../../../domain/services/clasificacion-documental-eps.domain-service';
 import { CONFIANZA_MAXIMA_OCR, CONFIANZA_TEXTO_NATIVO, extraerCamposEps } from '../../../domain/services/extraccion-eps-local.domain-service';
@@ -50,6 +50,22 @@ export interface ConfiguracionEvaluacionS3 {
   alMedir?: (linea: string) => void;
   /** Además, una línea por documento (UUID interno, códigos, tiempos y cantidades). */
   metricasDetalle?: boolean;
+  /**
+   * P4 (§7.40.3): cola continua. Hasta `concurrencia` documentos en proceso; al terminar uno entra otro, sin barrera de
+   * lote. Tomados («leyendo») ≤ concurrencia × factorLote, como hoy. Un ÚNICO escritor persiste micro-lotes. Por defecto, no.
+   */
+  colaContinua?: boolean;
+  /** P4: el micro-lote se vacía al juntar K resultados (por defecto, la concurrencia)… */
+  persistirCada?: number;
+  /** …o cuando el resultado más viejo sin persistir cumple T ms (10 s por defecto). */
+  persistirMs?: number;
+  /** P4: cada cuánto se consulta si se pidió pausa o cancelación (5 s por defecto). */
+  controlMs?: number;
+  /**
+   * P5 (exige P4): un documento con más de `ms` en proceso pasa al carril lento (máximo `max` a la vez) y libera su
+   * espacio para otro. No se cancela ni cambia su resultado; solo deja de frenar la cola.
+   */
+  carrilLento?: { ms: number; max: number } | null;
 }
 
 export const CONFIRMACION_EVALUACION_COMPLETA = 'EVALUAR TODO';
@@ -83,11 +99,24 @@ const reloj = (): number => performance.now();
 /** Reintentos de errores RECUPERABLES antes de declarar un error definitivo. */
 export const MAX_INTENTOS_DOCUMENTO = 3;
 const ERRORES_RECUPERABLES = new Set(['LECTURA_LOCAL', 'LECTURA_S3']);
+/** P4: valores por defecto del micro-lote (T) y del control de pausa o cancelación. */
+const PERSISTIR_MS = 10_000;
+const CONTROL_MS = 5000;
+/** P4: el planificador revisa plazos (T, carril lento, control) al menos con esta frecuencia, además de cada evento. */
+const TICK_MS = 1000;
+
+/** Lo que produce un documento en la cola continua, a la espera del único escritor. */
+interface SalidaCola {
+  doc: DocumentoEnCola;
+  md: MetricasDocumentoS3;
+  r: ResultadoEvaluacionDocumento | ErrorContingenciaS3;
+}
 
 export class EvaluacionS3UseCase {
   private mapaPracticas: Map<string, PracticaSgpVinculable[]> | null = null;
   private ultimoResumen = 0;
   private diasEps: number | null = null;
+  private detencionSolicitada = false;
 
   constructor(
     private readonly lector: LectorContingenciaS3Port,
@@ -206,6 +235,14 @@ export class EvaluacionS3UseCase {
   }
 
   // ── Trabajo (trabajador) ─────────────────────────────────────────────
+
+  /**
+   * Cierre ordenado (SIGTERM) con la cola continua: no se toman más documentos, se persiste lo ya calculado y lo que
+   * está en proceso queda «leyendo» (se recupera al retomar el arriendo). Sin efecto sobre los lotes con barrera.
+   */
+  solicitarDetencion(): void {
+    this.detencionSolicitada = true;
+  }
 
   async alTomarArriendo(ej: EjecucionEvaluacion, dueno: string): Promise<void> {
     await this.repo.recuperarLecturasInterrumpidas(ej.id);
@@ -352,20 +389,9 @@ export class EvaluacionS3UseCase {
     if (!this.evaluador) throw new Error('EvaluadorNoConfigurado');
     const memoria = this.memoriaMb();
     const concurrencia = memoria > this.config.memoriaMaxMb ? 1 : this.config.concurrencia;
+    if (this.config.colaContinua) return this.pasoContenidoContinuo(ej, dueno, t0);
     const docs = await this.repo.tomarDocumentos(ej.id, concurrencia * Math.max(1, this.config.factorLote ?? 2));
-    if (docs.length === 0) {
-      // Antes de cerrar la etapa: lo evaluado con un evaluador anterior vuelve a la cola, y nada puede quedar sin estado terminal.
-      if ((await this.repo.reencolarObsoletos(ej.id, dueno, VERSION_EVALUADOR, TIPOS_RELECTURA_V4, this.config.segundosArriendo)) > 0) return 'continuar';
-      if ((await this.repo.pendientesDeContenido(ej.id)) > 0) {
-        await this.repo.recuperarLecturasInterrumpidas(ej.id);
-        return this.cerrar(ej, dueno, t0, {});
-      }
-      const r = await this.repo.resumenCarpetas(ej.id);
-      return this.cerrar(ej, dueno, t0, {
-        ...this.camposResumen(r), estado: 'resolviendo', etapa: 'resolviendo', segundosEtapa: 0, vinculoCursor: null, objetosPorMinuto: null,
-        mensaje: 'Contenido evaluado. Resolviendo estudiantes, prácticas e identidades…',
-      });
-    }
+    if (docs.length === 0) return this.cerrarCola(ej, dueno, t0);
     const resultados: ResultadoEvaluacionDocumento[] = [];
     const devolver: string[] = [];
     const fallas: ErrorContingenciaS3[] = [];
@@ -406,13 +432,7 @@ export class EvaluacionS3UseCase {
     if (arriendoPerdido) return 'detenido';
     if (devolver.length) await this.repo.devolverACola(devolver);
     if (reintentar.length) await this.repo.reencolar(reintentar);
-    const m: MetricasLote = {
-      evaluados: resultados.length, contenido: resultados.filter((r) => r.lecturaMetodo !== null && r.estado === 'procesado').length,
-      ocr: resultados.filter((r) => r.lecturaMetodo === 'ocr').length, noSoportados: resultados.filter((r) => r.estado === 'no_soportado').length,
-      ilegibles: resultados.filter((r) => r.estado === 'ilegible').length, errores: resultados.filter((r) => r.estado === 'error').length,
-      bytesLeidos: resultados.reduce((a, r) => a + r.bytesLeidos, 0), llamadasGet: resultados.filter((r) => r.bytesLeidos > 0 || r.errorCodigo?.startsWith('S3_')).length + devolver.length,
-      erroresAws, duracionMs: resultados.reduce((a, r) => a + r.duracionMs, 0), clasificados: 0, noDeterminados: 0,
-    };
+    const m = metricasDeLote(resultados, devolver.length, erroresAws);
     // Los totales de clasificación se recalculan al consolidar; aquí solo cuentan los que cambian de tipo por contenido.
     const dt = Math.max(0.001, (this.ahora() - t0) / 1000);
     const tasa = (resultados.length / dt) * 60;
@@ -437,6 +457,250 @@ export class EvaluacionS3UseCase {
     });
     if (fallas.length) throw fallas[0]; // S3 no disponible (red, credenciales, permisos): se detiene y se reanuda desde la cola
     return 'continuar';
+  }
+
+  /**
+   * Cola vacía (sin nada en proceso en este proceso): lo evaluado con un evaluador anterior vuelve a la cola, nada puede
+   * quedar sin estado terminal, y solo entonces se cierra la etapa. Es la MISMA lógica con lotes y con cola continua.
+   */
+  private async cerrarCola(ej: EjecucionEvaluacion, dueno: string, t0: number): Promise<ResultadoPaso> {
+    if ((await this.repo.reencolarObsoletos(ej.id, dueno, VERSION_EVALUADOR, TIPOS_RELECTURA_V4, this.config.segundosArriendo)) > 0) return 'continuar';
+    if ((await this.repo.pendientesDeContenido(ej.id)) > 0) {
+      await this.repo.recuperarLecturasInterrumpidas(ej.id);
+      return this.cerrar(ej, dueno, t0, {});
+    }
+    const r = await this.repo.resumenCarpetas(ej.id);
+    return this.cerrar(ej, dueno, t0, {
+      ...this.camposResumen(r), estado: 'resolviendo', etapa: 'resolviendo', segundosEtapa: 0, vinculoCursor: null, objetosPorMinuto: null,
+      mensaje: 'Contenido evaluado. Resolviendo estudiantes, prácticas e identidades…',
+    });
+  }
+
+  // Etapa 2b con P4 (+ P5) · cola continua
+  /**
+   * Hasta `concurrencia` documentos en proceso; cuando uno termina entra el siguiente (sin barrera de lote). Invariantes:
+   *  - «leyendo» de este proceso (en proceso + tomados sin empezar + calculados sin persistir) ≤ concurrencia × factorLote,
+   *    más los del carril lento (máximo `carrilLento.max`): la misma cota que un lote;
+   *  - un ÚNICO escritor: nunca hay dos micro-lotes persistiéndose a la vez;
+   *  - `recuperarLecturasInterrumpidas` NUNCA corre con documentos en proceso: el cierre de la cola (`cerrarCola`) solo
+   *    llega en un paso cuya primera toma no trae nada, es decir, sin nada en vuelo;
+   *  - cada documento tomado termina en UNO de: resultado persistido, devuelto, reintento o «leyendo» al detenerse;
+   *  - arriendo perdido: no se escribe NADA (igual que con lotes).
+   * `evaluarDocumento`, las métricas por documento, los reintentos y la validación son los mismos: cambia el orden en que
+   * terminan y se persisten los documentos, no su resultado.
+   */
+  private async pasoContenidoContinuo(ej: EjecucionEvaluacion, dueno: string, t0: number): Promise<ResultadoPaso> {
+    const C = Math.max(1, this.config.concurrencia);
+    const tope = C * Math.max(1, this.config.factorLote ?? 2);
+    const K = Math.max(1, this.config.persistirCada ?? C);
+    const T = Math.max(1, this.config.persistirMs ?? PERSISTIR_MS);
+    const controlMs = Math.max(1, this.config.controlMs ?? CONTROL_MS);
+    const lento = this.config.carrilLento ?? null;
+    const tick = Math.max(5, Math.min(TICK_MS, T, controlMs, lento?.ms ?? TICK_MS));
+    const reducida = (): boolean => this.memoriaMb() > this.config.memoriaMaxMb;
+
+    if (this.detencionSolicitada) return 'detenido';
+    const primeros = await this.repo.tomarDocumentos(ej.id, tope);
+    if (!primeros.length) return this.cerrarCola(ej, dueno, t0);
+
+    const espera: DocumentoEnCola[] = [...primeros];
+    const activos = new Map<string, { inicio: number; lento: boolean }>();
+    let buffer: SalidaCola[] = [];
+    let masViejo = 0;
+    let escritor: Promise<void> | null = null;
+    let enEscritura = 0;
+    let errorFatal: { e: unknown } | null = null;
+    let arriendoPerdido = false;
+    let agotada = false;
+    let parada: 'control' | 's3' | null = null;
+    let cerrado = false;
+    let primeraFalla: ErrorContingenciaS3 | null = null;
+    let ultimoControl = this.ahora();
+    const contexto = { ociosoMs: 0, promovidos: 0, vaciados: 0, renovaciones: 0, ultimoVaciado: reloj(), opm: ej.objetosPorMinuto };
+    let marca = reloj();
+    let aviso = false;
+    let despertar: () => void = () => undefined;
+    const avisar = (): void => { aviso = true; despertar(); };
+    const esperar = (ms: number): Promise<void> => {
+      if (aviso) { aviso = false; return Promise.resolve(); }
+      return new Promise<void>((ok) => {
+        const t = setTimeout(ok, ms);
+        despertar = () => { clearTimeout(t); ok(); };
+      }).then(() => { aviso = false; despertar = () => undefined; });
+    };
+    const normales = (): number => [...activos.values()].filter((a) => !a.lento).length;
+    const lentos = (): number => activos.size - normales();
+
+    const iniciar = (doc: DocumentoEnCola): void => {
+      activos.set(doc.id, { inicio: reloj(), lento: false });
+      const md = metricasVacias(doc.id);
+      const t = reloj();
+      this.evaluarDocumento(doc, md).then((r) => {
+        md.totalMs = reloj() - t;
+        if (r instanceof ErrorContingenciaS3) md.estado = 's3_no_disponible';
+        else Object.assign(md, { estado: r.estado, formatoReal: r.formatoReal, lecturaMetodo: r.lecturaMetodo });
+        activos.delete(doc.id);
+        if (!cerrado) {
+          if (!buffer.length) masViejo = reloj();
+          buffer.push({ doc, md, r });
+          // S3 no disponible (red, credenciales, permisos): no se toman más; lo en proceso termina y se persiste; luego se detiene.
+          if (r instanceof ErrorContingenciaS3) { primeraFalla ??= r; parada ??= 's3'; }
+        }
+        avisar();
+      }, (e: unknown) => {
+        activos.delete(doc.id);
+        errorFatal ??= { e };
+        avisar();
+      });
+    };
+
+    const vaciar = (devolverExtra: string[] = []): void => {
+      const lote = buffer;
+      buffer = [];
+      enEscritura = lote.length + devolverExtra.length;
+      const cola: ContextoColaS3 = { enProceso: normales(), enCarrilLento: lentos(), enEspera: espera.length, ociosoMs: contexto.ociosoMs,
+        promovidosLentos: contexto.promovidos, vaciados: contexto.vaciados + 1 };
+      contexto.ociosoMs = 0;
+      contexto.promovidos = 0;
+      escritor = this.escribirMicroLote(ej, dueno, t0, lote, devolverExtra, C, contexto, cola)
+        .then((r) => {
+          contexto.vaciados += 1;
+          if (!r.ok) arriendoPerdido = true;
+          if (r.reencolados > 0) agotada = false; // los reintentos vuelven a estar disponibles
+        }, (e: unknown) => { errorFatal ??= { e }; })
+        .finally(() => { escritor = null; enEscritura = 0; avisar(); });
+    };
+
+    // Latido del arriendo: el MISMO de los lotes, durante todo el paso.
+    const latido = setInterval(() => {
+      void this.repo.guardar(ej.id, dueno, {}, this.config.segundosArriendo)
+        .then((ok) => { if (ok) contexto.renovaciones += 1; else { arriendoPerdido = true; avisar(); } })
+        .catch(() => undefined); // base no disponible: lo intenta el próximo latido, y el micro-lote lo vuelve a exigir
+    }, this.config.renovarArriendoMs ?? RENOVAR_ARRIENDO_MS);
+    latido.unref?.();
+
+    try {
+      for (;;) {
+        const ahora = reloj();
+        contexto.ociosoMs += Math.max(0, C - normales()) * (ahora - marca);
+        marca = ahora;
+        if (errorFatal) throw (errorFatal as { e: unknown }).e;
+        if (arriendoPerdido || this.detencionSolicitada) break;
+        if (parada === null && this.ahora() - ultimoControl >= controlMs) {
+          ultimoControl = this.ahora();
+          const actual = await this.repo.obtener(ej.id);
+          if (!actual || actual.pausaSolicitada || actual.cancelacionSolicitada || !ESTADOS_EN_MARCHA.includes(actual.estado)) parada = 'control';
+          continue;
+        }
+        // P5: el documento lento sigue en proceso (no se cancela), pero deja de ocupar un espacio normal.
+        if (lento && !reducida()) {
+          for (const a of activos.values()) {
+            if (!a.lento && ahora - a.inicio >= lento.ms && lentos() < lento.max) { a.lento = true; contexto.promovidos += 1; }
+          }
+        }
+        if (parada === null) {
+          const objetivo = reducida() ? 1 : C;
+          while (normales() < objetivo && espera.length) iniciar(espera.shift()!);
+          // Lo calculado y aún no persistido sigue «leyendo» en la base: también cuenta para la cota.
+          const ocupados = espera.length + normales() + buffer.length + enEscritura;
+          if (!agotada && ocupados < tope && espera.length < Math.ceil(C / 2)) {
+            const nuevos = await this.repo.tomarDocumentos(ej.id, tope - ocupados);
+            if (nuevos.length) espera.push(...nuevos); else agotada = true;
+            continue;
+          }
+        }
+        if (!escritor) {
+          // Parada (pausa, cancelación o S3): lo tomado y no empezado vuelve a la cola en el siguiente micro-lote.
+          if (parada !== null && espera.length) { vaciar(espera.splice(0).map((d) => d.id)); continue; }
+          const quieto = activos.size === 0 && (agotada || parada !== null);
+          // También se vacía si un espacio quedó libre porque lo pendiente de persistir ocupa la cota de «leyendo».
+          const bloqueada = parada === null && !espera.length && normales() < (reducida() ? 1 : C);
+          if (buffer.length && (buffer.length >= K || reloj() - masViejo >= T || quieto || bloqueada)) { vaciar(); continue; }
+          if (quieto && !buffer.length && !espera.length) break;
+        }
+        await esperar(tick);
+      }
+    } catch (e) {
+      cerrado = true;
+      await (escritor as Promise<void> | null);
+      throw e;
+    } finally {
+      clearInterval(latido);
+    }
+
+    if (arriendoPerdido) {
+      // Otro proceso es el dueño: no se escribe NADA. Lo tomado sigue «leyendo» y lo recupera el dueño vigente. Se espera
+      // a lo que está en proceso (como con los lotes) para no competir con él si este mismo proceso retoma el arriendo.
+      cerrado = true;
+      while (escritor || activos.size) await esperar(tick);
+      return 'detenido';
+    }
+    if (this.detencionSolicitada) {
+      // SIGTERM: vaciado inmediato de lo ya calculado y de lo tomado sin empezar; lo en proceso queda «leyendo».
+      while (escritor) await esperar(tick);
+      cerrado = true;
+      if (!arriendoPerdido && (buffer.length || espera.length)) {
+        vaciar(espera.splice(0).map((d) => d.id));
+        while (escritor) await esperar(tick);
+        if (errorFatal) throw (errorFatal as { e: unknown }).e;
+      }
+      return 'detenido';
+    }
+    // (El valor lo asignan los documentos al terminar: TypeScript no sigue asignaciones dentro de callbacks.)
+    const falla = primeraFalla as ErrorContingenciaS3 | null;
+    if (falla) throw falla; // igual que con lotes: se detiene y se reanuda desde la cola
+    return 'continuar';
+  }
+
+  /** El ÚNICO escritor de la cola continua: un micro-lote, con las mismas reglas de resultado, reintento y métricas que un lote. */
+  private async escribirMicroLote(
+    ej: EjecucionEvaluacion, dueno: string, t0: number, salidas: SalidaCola[], devolverExtra: string[], concurrencia: number,
+    ctx: { ultimoVaciado: number; opm: number | null; renovaciones: number }, cola: ContextoColaS3,
+  ): Promise<{ ok: boolean; reencolados: number }> {
+    const tVaciado = reloj();
+    const resultados: ResultadoEvaluacionDocumento[] = [];
+    const devolver = [...devolverExtra];
+    const reintentar: string[] = [];
+    let erroresAws = 0;
+    let fallasS3 = 0;
+    for (const { doc, r } of salidas) {
+      if (r instanceof ErrorContingenciaS3) { devolver.push(doc.id); fallasS3 += 1; erroresAws += 1; continue; }
+      if (r.errorCodigo?.startsWith('S3_')) erroresAws += 1;
+      // Error recuperable con intentos disponibles: vuelve a la cola; solo al agotarlos es un error DEFINITIVO.
+      if (r.estado === 'error' && ERRORES_RECUPERABLES.has(r.errorCodigo ?? '') && doc.intentos < MAX_INTENTOS_DOCUMENTO) { reintentar.push(doc.id); continue; }
+      resultados.push(r);
+    }
+    const m = metricasDeLote(resultados, fallasS3, erroresAws);
+    const dt = Math.max(0.001, (this.ahora() - t0) / 1000);
+    const desde = Math.max(0.001, (tVaciado - ctx.ultimoVaciado) / 1000);
+    const tasa = (resultados.length / desde) * 60;
+    ctx.opm = Math.round(((ctx.opm ?? tasa) * 0.8 + tasa * 0.2) * 10) / 10;
+    const cambios: CambiosEjecucion = {
+      ...this.tiempos(ej, t0), segundosEvaluacion: Math.round((ej.segundosEvaluacion + dt) * 10) / 10, objetosPorMinuto: ctx.opm,
+      mensaje: `Evaluando contenido · cola continua · concurrencia ${concurrencia}${cola.enCarrilLento ? ` · ${cola.enCarrilLento} en carril lento` : ''}`,
+    };
+    if (this.ahora() - this.ultimoResumen > RESUMEN_CADA_MS) {
+      Object.assign(cambios, this.camposResumen(await this.repo.resumenCarpetas(ej.id)), await this.camposValidacion(ej.id));
+      this.ultimoResumen = this.ahora();
+    }
+    const tRegistro = reloj();
+    if (!(await this.repo.registrarMicroLote(ej.id, dueno, { resultados, devolver, reintentar }, m, cambios, this.config.segundosArriendo))) {
+      return { ok: false, reencolados: 0 };
+    }
+    const persistenciaMs = reloj() - tRegistro;
+    const tPosterior = reloj();
+    await this.actualizarIdentidades([...new Set(resultados.filter((r) => r.identificacionesHmac.length).map((r) => r.carpetaId))]);
+    // Validación institucional incremental de las carpetas tocadas (se repite completa en la etapa «validando»).
+    await this.validarCarpetas([...new Set(resultados.map((r) => r.carpetaId))]);
+    this.registrarMetricas(salidas.map((x) => x.md), {
+      concurrencia, loteMs: reloj() - ctx.ultimoVaciado, persistenciaMs, posteriorMs: reloj() - tPosterior, rssMb: this.memoriaMb(),
+      renovacionesArriendo: ctx.renovaciones,
+    });
+    if (salidas.length) {
+      try { this.config.alMedir?.(lineaMetricasCola(cola)); } catch { /* la instrumentación nunca detiene la evaluación */ }
+    }
+    ctx.ultimoVaciado = reloj();
+    return { ok: true, reencolados: reintentar.length + devolver.length };
   }
 
   /** P1: una línea por lote (y por documento si se pidió el detalle). Solo números y códigos cerrados; nunca texto ni PII. */
@@ -690,6 +954,17 @@ export class EvaluacionS3UseCase {
     if (ok) await this.repo.liberarArriendo(ej.id, dueno);
     return 'detenido';
   }
+}
+
+/** Métricas de un lote o micro-lote de contenido. `fallasS3`: documentos devueltos a la cola por S3 no disponible (GET intentado). */
+function metricasDeLote(resultados: ResultadoEvaluacionDocumento[], fallasS3: number, erroresAws: number): MetricasLote {
+  return {
+    evaluados: resultados.length, contenido: resultados.filter((r) => r.lecturaMetodo !== null && r.estado === 'procesado').length,
+    ocr: resultados.filter((r) => r.lecturaMetodo === 'ocr').length, noSoportados: resultados.filter((r) => r.estado === 'no_soportado').length,
+    ilegibles: resultados.filter((r) => r.estado === 'ilegible').length, errores: resultados.filter((r) => r.estado === 'error').length,
+    bytesLeidos: resultados.reduce((a, r) => a + r.bytesLeidos, 0), llamadasGet: resultados.filter((r) => r.bytesLeidos > 0 || r.errorCodigo?.startsWith('S3_')).length + fallasS3,
+    erroresAws, duracionMs: resultados.reduce((a, r) => a + r.duracionMs, 0), clasificados: 0, noDeterminados: 0,
+  };
 }
 
 /** Procesa `items` con hasta `limite` tareas a la vez. `seguir` (opcional) se consulta antes de tomar cada elemento. */

@@ -37,15 +37,58 @@ export interface NodoCampo {
   /** Duración del ciclo (s) y retraso NEGATIVO (s): desfasa cada nodo. */
   dur: number; retraso: number;
   opacidad: number;
+  /** Curva sobre la que nació la partícula y su parámetro (0–1): permite sincronizarla con los pulsos de esa curva. */
+  curva: number; t: number;
 }
+/**
+ * Capas de movimiento de las líneas (todas giran levemente alrededor de la convergencia, así el punto de entrada al
+ * documento nunca se mueve y las exteriores, más lejanas, se desplazan más):
+ *  - `lejana`: líneas finas de fondo, muy lentas;
+ *  - `superior` / `inferior`: líneas principales exteriores, desplazamiento suave y mayor;
+ *  - `centro`: líneas principales interiores (cerca del documento), casi quietas.
+ */
+export type GrupoCurva = 'lejana' | 'superior' | 'centro' | 'inferior';
 export interface CurvaCampo {
   id: number; d: string; ancho: number; dur: number; retraso: number; opacidad: number;
   /** El tramo medio del degradado es cian (i % 3 === 0) en lugar de teal. */
   cian: boolean;
   /** Curva «caliente»: más gruesa, más intensa y con halo. */
   caliente: boolean;
+  grupo: GrupoCurva;
 }
-export interface CampoGenerado { nodos: NodoCampo[]; curvas: CurvaCampo[] }
+/** Señal que recorre una curva (capa 3): duración del ciclo y retraso negativo; viaja en la primera parte del ciclo. */
+export interface PulsoCampo { curva: number; dur: number; retraso: number }
+/** Partícula que se ilumina cuando el pulso de su curva pasa por ella (retraso calculado sobre el del pulso). */
+export interface EcoCampo { nodo: number; dur: number; retraso: number }
+/** Conexión ocasional entre dos partículas cercanas: visible solo un instante de cada ciclo. */
+export interface ConexionOcasional { a: number; b: number; dur: number; retraso: number }
+export interface CampoGenerado {
+  nodos: NodoCampo[]; curvas: CurvaCampo[]; pulsos: PulsoCampo[]; ecos: EcoCampo[]; ocasionales: ConexionOcasional[];
+}
+
+/** Capa 3: tres pulsos sobre las curvas calientes, con ciclos distintos (nunca cruzan la pantalla a la vez). */
+export const PULSOS: readonly PulsoCampo[] = [
+  { curva: 6, dur: 11, retraso: 0 },
+  { curva: 17, dur: 15, retraso: -5.5 },
+  { curva: 26, dur: 19, retraso: -12 },
+];
+/** Fracción del ciclo en la que el pulso viaja (el resto del ciclo la curva queda sin señal). */
+export const VIAJE_PULSO = 0.55;
+/** Giro máximo (grados) de cada grupo alrededor de la convergencia y duración de su vaivén (s). */
+export const MOVIMIENTO_GRUPO: Readonly<Record<GrupoCurva, { giro: number; dur: number }>> = {
+  lejana: { giro: 0.5, dur: 20 },
+  superior: { giro: -1.2, dur: 13 },
+  centro: { giro: 0.25, dur: 9 },
+  inferior: { giro: 1.1, dur: 16 },
+};
+
+/** Grupo de movimiento de la curva i: las calientes siempre son principales; de las demás, una de cada dos es lejana. */
+export function grupoDeCurva(i: number): GrupoCurva {
+  if (!CURVAS_CALIENTES.includes(i) && i % 2 === 1) return 'lejana';
+  if (i < 12) return 'superior';
+  if (i >= 22) return 'inferior';
+  return 'centro';
+}
 
 /** mulberry32: PRNG determinista y barato. */
 export function prng(semilla: number): () => number {
@@ -100,6 +143,7 @@ export function generarCampo(semilla: number = SEMILLA_CAMPO): CampoGenerado {
       opacidad: 1,
       cian: i % 3 === 0,
       caliente,
+      grupo: grupoDeCurva(i),
     });
   }
 
@@ -107,7 +151,10 @@ export function generarCampo(semilla: number = SEMILLA_CAMPO): CampoGenerado {
   let id = 0;
   CAPAS.forEach((capa, indiceCapa) => {
     for (let i = 0; i < capa.n; i += 1) {
-      const p = puntoEnCurva(Math.floor(rnd() * NUM_CURVAS), 0.04 + rnd() * 0.96);
+      // Mismo orden de consumo del PRNG que antes (curva, luego t): las posiciones del frame no cambian.
+      const curva = Math.floor(rnd() * NUM_CURVAS);
+      const t = 0.04 + rnd() * 0.96;
+      const p = puntoEnCurva(curva, t);
       const dur = entre(capa.dur[0], capa.dur[1]);
       nodos.push({
         id: id++, x: redondear(Math.max(1, p.x)), y: redondear(Math.min(ALTO_VB - 1, Math.max(1, p.y))), r: capa.r, capa: indiceCapa as CapaNodo,
@@ -116,10 +163,30 @@ export function generarCampo(semilla: number = SEMILLA_CAMPO): CampoGenerado {
         dur: redondear(dur),
         retraso: -redondear(entre(0, dur)),
         opacidad: redondear(entre(capa.op[0], capa.op[1])),
+        curva, t: redondear(t),
       });
     }
   });
-  return { nodos, curvas };
+
+  // Ecos: las partículas de una curva con pulso se iluminan cuando la señal pasa (retraso = el del pulso + su avance).
+  const ecos: EcoCampo[] = [];
+  for (const pulso of PULSOS) {
+    for (const n of nodos) {
+      if (n.curva !== pulso.curva || n.t < 0.12) continue;
+      ecos.push({ nodo: n.id, dur: pulso.dur, retraso: redondear(pulso.retraso + n.t * VIAJE_PULSO * pulso.dur) });
+    }
+  }
+
+  // Conexiones ocasionales: hasta tres pares de partículas cercanas (capas media y cercana), cada una con su ciclo.
+  const ocasionales: ConexionOcasional[] = [];
+  const candidatas = nodos.filter((n) => n.capa > 0 && n.x > 80 && n.x < CONVERGENCIA.x - 60);
+  for (let i = 0; i < candidatas.length && ocasionales.length < 3; i += 1) {
+    const a = candidatas[i];
+    const b = candidatas.find((x) => x.id !== a.id && Math.hypot(x.x - a.x, x.y - a.y) < 95 && !ocasionales.some((o) => [o.a, o.b].includes(x.id)));
+    if (!b || ocasionales.some((o) => [o.a, o.b].includes(a.id))) continue;
+    ocasionales.push({ a: a.id, b: b.id, dur: 14 + ocasionales.length * 3, retraso: -(ocasionales.length * 6.5) });
+  }
+  return { nodos, curvas, pulsos: [...PULSOS], ecos, ocasionales };
 }
 
 // ── Reacción al puntero ──────────────────────────────────────────────────────

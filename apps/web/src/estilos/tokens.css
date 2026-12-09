@@ -26,6 +26,8 @@
   --p-amber-100: #fbedd0; --p-amber-400: #f2a93b; --p-amber-700: #8f5600;
   --p-coral-100: #ffe8e0; --p-coral-400: #ff6845; --p-coral-500: #e24e2a; --p-coral-700: #b03a1c;
   --p-pink-100: #fbe4f1; --p-pink-400: #ee6fb8; --p-pink-700: #a82672;
+  /* Marca SIPRA (identidad aprobada): teal luminoso, teal medio y su versión para fondos claros, petróleo profundo. */
+  --p-marca-luz: #16d8c5; --p-marca-media: #079f9a; --p-marca-media-osc: #067f7b; --p-marca-petroleo: #043c43;
 
   /* ── Geometría, espacio y movimiento (comunes a los dos temas) ─────────── */
   --space-2: 2px; --space-4: 4px; --space-8: 8px; --space-12: 12px; --space-16: 16px; --space-20: 20px;
@@ -108,6 +110,10 @@
   --env-grain-blend: screen;
   --rail-ink: #a9bfbd;
   --rail-ink-active: #ffffff;
+
+  /* Marca: trayectorias A/B de la «S» (sobre fondos oscuros). */
+  --marca-trazo-a: var(--p-marca-luz);
+  --marca-trazo-b: var(--p-marca-media);
 }
 
 /* ── 2. SEMÁNTICOS · ARCTIC SIGNAL LIGHT ─────────────────────────────────── */
@@ -165,6 +171,10 @@
   --env-grain-blend: multiply;
   --rail-ink: #9fb6c2;
   --rail-ink-active: #ffffff;
+
+  /* Marca sobre fondos claros: teal medio oscurecido y petróleo (≥ 3:1 como objeto gráfico). */
+  --marca-trazo-a: var(--p-marca-media-osc);
+  --marca-trazo-b: var(--p-marca-petroleo);
 }
 
 /* Tintes translúcidos de estado (el alfa vive aquí, no en cada componente). */

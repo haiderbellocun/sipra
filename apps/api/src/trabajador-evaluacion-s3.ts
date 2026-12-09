@@ -74,7 +74,9 @@ async function principal(): Promise<void> {
     : null;
   if (procesa) {
     console.log(`${ahora()} lectura · concurrencia=${entrada.concurrencia} ocr_concurrencia=${entrada.ocrConcurrencia} ocr_workers=${entrada.ocrTrabajadores} `
-      + `pdf_workers=${entrada.pdfTrabajadores} factor_lote=${entrada.factorLote} metricas_detalle=${entrada.metricasDetalle} ocr_adaptativo=${entrada.ocrAdaptativo}`);
+      + `pdf_workers=${entrada.pdfTrabajadores} factor_lote=${entrada.factorLote} metricas_detalle=${entrada.metricasDetalle} ocr_adaptativo=${entrada.ocrAdaptativo} `
+      + `cola_continua=${entrada.colaContinua} persistir_cada=${entrada.persistirCada} persistir_ms=${entrada.persistirMs} `
+      + `carril_lento=${entrada.carrilLento ? `${entrada.carrilLento.ms}ms/max${entrada.carrilLento.max}` : 'false'}`);
   }
   const uc = new EvaluacionS3UseCase(lectorS3, repo, evaluador, cifrador, {
     habilitada: entrada.trabaja, trabajadorEnProceso: true, bucket: BUCKET_EVALUACION_S3, prefijo: PREFIJO_EVALUACION_S3, tamanoPagina: 1000,
@@ -82,6 +84,8 @@ async function principal(): Promise<void> {
     memoriaMaxMb: entrada.memoriaMaxMb, maxObjetoBytes: entrada.maxObjetoBytes, factorLote: entrada.factorLote,
     // P1: una línea `metricas_s3` por lote (sin texto ni PII); por documento solo con CONTINGENCIA_S3_METRICAS_DETALLE=true.
     alMedir: (linea) => console.log(`${ahora()} ${linea}`), metricasDetalle: entrada.metricasDetalle,
+    // P4/P5 (§7.40.3): apagados de fábrica; con la cola continua apagada el paso es el de lotes con barrera.
+    colaContinua: entrada.colaContinua, persistirCada: entrada.persistirCada, persistirMs: entrada.persistirMs, carrilLento: entrada.carrilLento,
   });
   const trabajador = new TrabajadorEvaluacionS3(repo, uc, { habilitado: procesa, segundosArriendo: SEGUNDOS_ARRIENDO, bucket: BUCKET_EVALUACION_S3, autoReanudar: true });
 
@@ -89,7 +93,7 @@ async function principal(): Promise<void> {
   const cerrar = async (codigo: number): Promise<never> => {
     if (!cerrando) {
       cerrando = true;
-      console.log(`${ahora()} cierre ordenado: termina el lote en curso y libera el arriendo`);
+      console.log(`${ahora()} cierre ordenado: termina el lote en curso (cola continua: persiste lo calculado) y libera el arriendo`);
       trabajador.detener();
       await trabajador.onModuleDestroy();
       await evaluador?.cerrar().catch(() => undefined);

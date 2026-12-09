@@ -113,6 +113,23 @@ export interface ObjetoDescubierto {
 
 export interface ResultadoPagina { carpetasNuevasEnEjecucion: number; objetosNuevos: number; objetosCambiados: number }
 
+/** P4: un micro-lote tocaría un documento que ya no está «leyendo» en esta ejecución; la transacción se revierte. */
+export class RegistroContinuoInconsistente extends Error {
+  constructor() {
+    super('El micro-lote incluye documentos que ya no están «leyendo»: se revierte sin escribir');
+    this.name = 'RegistroContinuoInconsistente';
+  }
+}
+
+/** Micro-lote de la cola continua (P4): lo que el único escritor persiste de una vez. */
+export interface MicroLoteContenido {
+  resultados: ResultadoEvaluacionDocumento[];
+  /** Vuelven a la cola sin contar el intento (S3 no disponible; tomados y no empezados al detenerse). */
+  devolver: string[];
+  /** Error recuperable con intentos disponibles: vuelven a la cola conservando la cuenta de intentos. */
+  reintentar: string[];
+}
+
 export interface DocumentoEnCola {
   id: string;
   carpetaId: string;
@@ -348,6 +365,12 @@ export interface EvaluacionS3RepositorioPort {
   tomarDocumentos(ejecucionId: string, n: number): Promise<DocumentoEnCola[]>;
   /** Persiste los resultados del nivel 3 y suma las métricas a la ejecución, en una transacción. */
   registrarEvaluaciones(id: string, dueno: string, resultados: ResultadoEvaluacionDocumento[], metricas: MetricasLote, cambios: CambiosEjecucion, segundosArriendo: number): Promise<boolean>;
+  /**
+   * P4 (cola continua): un micro-lote en UNA transacción con control de arriendo. Resultados, devoluciones a la cola
+   * (S3 no disponible o documentos tomados sin empezar) y reintentos solo afectan documentos que siguen «leyendo»; si
+   * alguno ya no lo está, la transacción se revierte con `RegistroContinuoInconsistente`. `false` = arriendo perdido.
+   */
+  registrarMicroLote(id: string, dueno: string, lote: MicroLoteContenido, metricas: MetricasLote, cambios: CambiosEjecucion, segundosArriendo: number): Promise<boolean>;
   /** Devuelve documentos a la cola (p. ej. falla global de S3) sin contarlos como evaluados. */
   devolverACola(ids: string[]): Promise<void>;
   /** Objetos de la ejecución que NO están en un estado terminal (evaluado, no_soportado, ilegible, error definitivo). */

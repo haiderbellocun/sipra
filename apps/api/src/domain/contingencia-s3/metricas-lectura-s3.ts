@@ -118,3 +118,22 @@ export function lineaMetricasDocumento(d: MetricasDocumentoS3): string {
       + ` ocr_rotaciones_evitadas=${cantidad(d.ocrRotacionesEvitadas)}`,
   ].join(' ');
 }
+
+/** P4/P5: estado de la cola continua en un vaciado del micro-lote. Solo cantidades y milisegundos. */
+export interface ContextoColaS3 {
+  /** Documentos en proceso en los espacios normales y en el carril lento al vaciar. */
+  enProceso: number;
+  enCarrilLento: number;
+  /** Documentos tomados («leyendo») que aún no empiezan. */
+  enEspera: number;
+  /** Espacio×ms sin documento desde el vaciado anterior (cola vacía, memoria o tomando). */
+  ociosoMs: number;
+  /** Documentos que pasaron al carril lento desde el vaciado anterior. */
+  promovidosLentos: number;
+  vaciados: number;
+}
+
+export function lineaMetricasCola(c: ContextoColaS3): string {
+  return `metricas_s3_cola en_proceso=${cantidad(c.enProceso)} carril_lento=${cantidad(c.enCarrilLento)} en_espera=${cantidad(c.enEspera)} `
+    + `ocioso_ms=${ms(c.ociosoMs)} promovidos_lentos=${cantidad(c.promovidosLentos)} vaciados=${cantidad(c.vaciados)}`;
+}

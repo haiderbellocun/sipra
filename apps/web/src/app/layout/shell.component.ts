@@ -7,6 +7,7 @@ import { SesionService } from '@core/auth/sesion.service';
 import { AvisosComponent } from '@shared/components/avisos.component';
 import { ControlCuentaComponent } from '@shared/components/control-cuenta.component';
 import { ControlTemaComponent } from '@shared/components/control-tema.component';
+import { MarcaComponent } from '@shared/components/marca.component';
 import { NavItem, estaActiva, navegacionPara } from './navegacion';
 
 const CLAVE_COLAPSO = 'sipra.menu.colapsado';
@@ -14,6 +15,8 @@ const CLAVE_COLAPSO = 'sipra.menu.colapsado';
 /**
  * Armazón de la aplicación (V3, ajuste de navegación posterior a G6).
  *
+ * - Cabecera del menú: logo SIPRA horizontal aprobado (símbolo + «SIPRA»); contraída, solo el isotipo centrado.
+ * - Ruta activa «recibiendo señal»: fondo teal muy translúcido, señal vertical en el borde y un nodo de 6 px con brillo tenue.
  * - Barra lateral = SOLO navegación, agrupada (Principal · Operación · Análisis · Validación · Gestión · Soporte) desde la
  *   configuración central `navegacion.ts`, filtrada por el rol de la sesión. Logo fijo y área de navegación con scroll
  *   propio. En escritorio se puede contraer a iconos (con tooltip); el estado se recuerda en el navegador.
@@ -24,7 +27,7 @@ const CLAVE_COLAPSO = 'sipra.menu.colapsado';
 @Component({
   selector: 'sipra-shell',
   standalone: true,
-  imports: [RouterOutlet, RouterLink, NgTemplateOutlet, AvisosComponent, ControlTemaComponent, ControlCuentaComponent],
+  imports: [RouterOutlet, RouterLink, NgTemplateOutlet, AvisosComponent, ControlTemaComponent, ControlCuentaComponent, MarcaComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[class.con-cinta]': "sesion.sesion()?.modo === 'abierto'",
@@ -67,39 +70,54 @@ const CLAVE_COLAPSO = 'sipra.menu.colapsado';
         background: var(--surface-rail); border-right: 1px solid var(--border-subtle); min-width: 0;
       }
     }
-    .lat-cab { flex: none; display: flex; align-items: center; height: var(--alto-barra); padding: 0 14px; border-bottom: 1px solid var(--border-subtle); }
-    .logo { display: flex; align-items: center; gap: var(--space-12); min-width: 0; color: var(--rail-ink-active); text-decoration: none; white-space: nowrap; }
+    .lat-cab { flex: none; display: flex; align-items: center; height: var(--alto-barra); padding: 0 20px; border-bottom: 1px solid var(--border-subtle); }
+    /* El menú es oscuro en ambos temas: la marca usa siempre su versión para fondo oscuro. */
+    .lateral, dialog.cajon-nav {
+      --marca-trazo-a: var(--p-marca-luz); --marca-trazo-b: var(--p-marca-media);
+      --marca-tinta: var(--rail-ink-active);
+    }
+    .logo { display: flex; align-items: center; min-width: 0; color: var(--rail-ink-active); text-decoration: none; white-space: nowrap; border-radius: var(--radius-6); }
     .logo:hover { text-decoration: none; }
-    .logo:focus-visible { outline: 2px solid var(--focus-ring, var(--signal-active)); outline-offset: 2px; }
-    .logo .simbolo {
-      width: 32px; height: 32px; flex: none; padding: 5px; color: var(--text-inverse); background: var(--signal-active);
-      clip-path: polygon(0 var(--chaflan), var(--chaflan) 0, 100% 0, 100% calc(100% - var(--chaflan)), calc(100% - var(--chaflan)) 100%, 0 100%);
-    }
-    .logo .marca-texto { font-weight: 650; font-size: 1.05rem; letter-spacing: .04em; line-height: 1.1; }
-    .logo small { display: block; font-weight: 400; font-size: var(--fs-meta); color: var(--rail-ink); letter-spacing: 0; }
-    :host(.colapsada) .lateral .marca-texto { display: none; }
+    .logo:focus-visible { outline: 2px solid var(--focus-ring, var(--signal-active)); outline-offset: 4px; }
+    .logo sipra-marca { --marca-alto: 30px; }
+    :host(.colapsada) .lateral .lat-cab { justify-content: center; padding: 0; }
 
-    .nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--space-8) var(--space-8) var(--space-16); overscroll-behavior: contain; scrollbar-width: thin; }
+    .nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--space-12) var(--space-12) var(--space-16) var(--space-8); overscroll-behavior: contain; scrollbar-width: thin; }
     .grupo { display: grid; gap: 2px; }
-    .grupo + .grupo { margin-top: var(--space-12); }
-    .g-tit { margin: 0 0 2px; padding: 0 12px; font: 600 11px/18px var(--fuente); letter-spacing: .08em; text-transform: uppercase; color: var(--rail-ink); opacity: .8; }
+    .grupo + .grupo { margin-top: 22px; }
+    /* Grupos: peso visual bajo (más pequeños, más espaciados, menos contraste; ≥ 4.5:1 sobre el menú). */
+    .g-tit { margin: 0 0 4px; padding: 0 16px; font: 600 10.5px/16px var(--fuente); letter-spacing: .16em; text-transform: uppercase; color: color-mix(in srgb, var(--rail-ink) 76%, transparent); }
     .nav a {
-      position: relative; display: flex; align-items: center; gap: var(--space-12); min-height: 40px; padding: 0 12px; border-radius: var(--radius-6);
+      position: relative; display: flex; align-items: center; gap: var(--space-12); min-height: 42px; padding: 0 12px 0 16px; border-radius: var(--radius-6);
       color: var(--rail-ink); font-size: var(--fs-sm); text-decoration: none; white-space: nowrap;
-      transition: color var(--motion-fast), background var(--motion-fast);
+      transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
     }
-    .nav a:hover { color: var(--rail-ink-active); background: color-mix(in srgb, var(--rail-ink-active) 8%, transparent); text-decoration: none; }
+    /* Señal lateral (todas las entradas; aparece al pasar y queda en la activa) y nodo de la ruta activa. */
+    .nav a::before {
+      content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; opacity: 0;
+      background: linear-gradient(180deg, transparent, var(--signal-active) 30%, var(--signal-active) 70%, transparent);
+      transition: opacity var(--motion-default) var(--ease-out);
+    }
+    .nav a::after {
+      content: ""; position: absolute; left: -2px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; opacity: 0;
+      background: var(--signal-active); box-shadow: 0 0 8px color-mix(in srgb, var(--signal-active) 55%, transparent);
+      transition: opacity var(--motion-default) var(--ease-out);
+    }
+    .nav a:hover { color: var(--rail-ink-active); background: color-mix(in srgb, var(--rail-ink-active) 5%, transparent); text-decoration: none; transform: translateX(2px); }
+    .nav a:hover::before { opacity: .45; }
     .nav a:focus-visible { outline: 2px solid var(--focus-ring, var(--signal-active)); outline-offset: -2px; }
     .nav svg { width: 20px; height: 20px; flex: none; }
     .nav .et { overflow: hidden; text-overflow: ellipsis; }
-    /* Activo: fondo de selección, texto e icono con contraste y una pequeña barra de acento (sin brillo). */
-    .nav a.activo { color: var(--rail-ink-active); font-weight: 600; background: color-mix(in srgb, var(--signal-default) 18%, transparent); }
+    /* Activo: «recibiendo señal». Fondo teal muy translúcido y texto más brillante; el brillo vive solo en el nodo. */
+    .nav a.activo { color: var(--rail-ink-active); font-weight: 560; background: linear-gradient(90deg, color-mix(in srgb, var(--signal-active) 13%, transparent), color-mix(in srgb, var(--signal-active) 4%, transparent)); }
     .nav a.activo svg { color: var(--signal-active); }
-    .nav a.activo::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--signal-active); }
+    .nav a.activo::before, .nav a.activo::after { opacity: 1; }
+    .nav a.activo:hover { transform: none; }
 
     /* Contraída: solo iconos; el título del grupo se vuelve una línea fina y la etiqueta, un tooltip (hover y foco). */
     :host(.colapsada) .lateral .nav { padding-inline: 10px; }
-    :host(.colapsada) .lateral .g-tit { font-size: 0; height: 1px; margin: 4px 8px 6px; padding: 0; background: var(--border-subtle); opacity: 1; }
+    :host(.colapsada) .lateral .g-tit { font-size: 0; height: 1px; margin: 4px 8px 6px; padding: 0; background: var(--border-subtle); }
+    :host(.colapsada) .lateral .grupo + .grupo { margin-top: 10px; }
     :host(.colapsada) .lateral .grupo:first-child .g-tit { display: none; }
     :host(.colapsada) .lateral .nav a { justify-content: center; padding: 0; }
     :host(.colapsada) .lateral .nav .et { display: none; }
@@ -148,7 +166,7 @@ const CLAVE_COLAPSO = 'sipra.menu.colapsado';
     .cajon-nav .lat-cab { justify-content: space-between; gap: var(--space-8); }
     .cajon-nav .icono-btn { color: var(--rail-ink); }
     @media (width >= 1024px) { dialog.cajon-nav { display: none; } }
-    @media (prefers-reduced-motion: reduce) { .nav a { transition: none; } }
+    @media (prefers-reduced-motion: reduce) { .nav a, .nav a::before, .nav a::after { transition: none; } .nav a:hover { transform: none; } }
   `],
   template: `
     <!-- Sprite de iconos del paquete de diseño SIPRA (24 px, trazo 1.8, currentColor). -->
@@ -211,9 +229,8 @@ const CLAVE_COLAPSO = 'sipra.menu.colapsado';
     <div class="app">
       <aside class="lateral" id="sipra-lateral" aria-label="Menú de SIPRA">
         <div class="lat-cab">
-          <a class="logo" routerLink="/inicio" aria-label="SIPRA · Prácticas y empleo CUN, ir al inicio">
-            <svg class="simbolo" viewBox="0 0 120 120" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"><path d="M22 94V38L42 18L74 50"/><path d="M96 24V80L65 109L44 90V57L74 86"/></g></svg>
-            <span class="marca-texto">SIPRA<small>Prácticas y empleo CUN</small></span>
+          <a class="logo" routerLink="/inicio" aria-label="SIPRA · Prácticas · CUN, ir al inicio">
+            <sipra-marca [variante]="colapsada() ? 'isotipo' : 'horizontal'" />
           </a>
         </div>
         <ng-container [ngTemplateOutlet]="navegacion" [ngTemplateOutletContext]="{ movil: false }" />
@@ -242,9 +259,8 @@ const CLAVE_COLAPSO = 'sipra.menu.colapsado';
 
     <dialog #cajon class="cajon-nav" aria-label="Menú de SIPRA" (close)="alCerrarCajon()">
       <div class="lat-cab">
-        <a class="logo" routerLink="/inicio" (click)="cerrarCajon()" aria-label="SIPRA · Prácticas y empleo CUN, ir al inicio">
-          <svg class="simbolo" viewBox="0 0 120 120" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"><path d="M22 94V38L42 18L74 50"/><path d="M96 24V80L65 109L44 90V57L74 86"/></g></svg>
-          <span class="marca-texto">SIPRA<small>Prácticas y empleo CUN</small></span>
+        <a class="logo" routerLink="/inicio" (click)="cerrarCajon()" aria-label="SIPRA · Prácticas · CUN, ir al inicio">
+          <sipra-marca variante="horizontal" />
         </a>
         <button #cerrarCajonBtn type="button" class="icono-btn" aria-label="Cerrar menú" (click)="cerrarCajon()"><svg aria-hidden="true"><use href="#sipra-cerrar" /></svg></button>
       </div>

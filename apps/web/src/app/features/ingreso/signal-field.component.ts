@@ -1,7 +1,7 @@
 import {
   AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, inject, signal,
 } from '@angular/core';
-import { ALTO_VB, ANCHO_VB, DOC, RAIL, Reaccion, calcularReaccion, generarCampo } from './campo-senal';
+import { ALTO_VB, ANCHO_VB, CONVERGENCIA, DOC, GrupoCurva, MOVIMIENTO_GRUPO, RAIL, Reaccion, calcularReaccion, generarCampo } from './campo-senal';
 
 /** Controles y texto sobre los que el campo NUNCA reacciona, aunque estén dentro de su capa. */
 const SELECTOR_PROTEGIDO = '[data-zona-protegida], input, button, select, textarea, a, [role="menu"], [role="dialog"]';
@@ -15,11 +15,20 @@ const FILAS = [0, 1, 2, 3, 4].map((i) => ({ y: 80 + i * 38, w: 70 + ((i * 37) % 
  * como `xMinYMid slice` (ancla a la izquierda, centrado en vertical). Solo CSS + SVG; se mueve únicamente
  * con `transform` y `opacity`.
  *
- * Rendimiento: ~90 partículas y 34 curvas con UNA animación CSS cada una (periodos y fases distintos), un
- * cometa y un único listener `pointermove` que solo guarda la posición y pide UN fotograma (rAF).
+ * Red viva en tres capas (mismas líneas, puntos, nodos y conexiones del frame):
+ *  1. líneas lejanas: un vaivén muy lento (20 s);
+ *  2. líneas principales: vaivén suave, mayor en las exteriores (9–16 s). Cada grupo GIRA levemente alrededor de la
+ *     convergencia, así el punto donde las señales entran al documento nunca se mueve;
+ *  3. tres pulsos que recorren curvas calientes con ciclos de 11, 15 y 19 s (nunca a la vez); al pasar, encienden un
+ *     instante las partículas de su curva («ecos»). Además, conexiones ocasionales entre partículas cercanas.
+ *
+ * Rendimiento: cada grupo de líneas es un `<svg>` propio que se mueve con `transform` (capa compuesta en la GPU); los
+ * pulsos usan `stroke-dashoffset`; ecos y conexiones, `opacity`/`transform`. ~90 partículas, 34 curvas, 3 pulsos y
+ * un único listener `pointermove` que solo guarda la posición y pide UN fotograma (rAF). Sin cálculo por fotograma.
  *
  * Es decorativo: `aria-hidden`, sin foco. Con `prefers-reduced-motion: reduce` queda estático (que es,
- * además, el estado exacto del frame) y no registra el listener del puntero.
+ * además, el estado exacto del frame) y no registra el listener del puntero. En pantallas < 1024 px se omiten la
+ * capa lejana, los ecos, las conexiones ocasionales y dos de los tres pulsos.
  */
 @Component({
   selector: 'sipra-signal-field',
@@ -33,7 +42,34 @@ const FILAS = [0, 1, 2, 3, 4].map((i) => ({ y: 80 + i * 38, w: 70 + ((i * 37) % 
   styles: [`
     :host { position: absolute; inset: 0; display: block; overflow: hidden; z-index: var(--sf-z, 0); pointer-events: auto; contain: layout paint; }
     .lienzo { position: absolute; left: 0; top: 0; width: 1440px; height: 1024px; transform-origin: 0 0; transform: translate(0, var(--oy, 0px)) scale(var(--k, 1)); }
-    svg.trazos { position: absolute; left: 0; top: 0; width: 1440px; height: 1024px; display: block; overflow: visible; }
+    svg.trazos, svg.capa { position: absolute; left: 0; top: 0; width: 1440px; height: 1024px; display: block; overflow: visible; }
+    .curvas { position: absolute; inset: 0; transform: translate(calc(var(--px, 0) * 6px), calc(var(--py, 0) * 4px)); transition: transform 900ms var(--ease-out); }
+    /* Capas 1 y 2: cada grupo gira levemente alrededor de la convergencia (--cx, --cy); exteriores más, interiores casi nada. */
+    svg.capa { transform-origin: var(--cx) var(--cy); animation: vaiven var(--d) ease-in-out var(--r, 0s) infinite alternate; will-change: transform; }
+    @keyframes vaiven { from { transform: rotate(calc(var(--giro) * -1)); } to { transform: rotate(var(--giro)); } }
+
+    /* Capa 3: pulso que viaja por la curva durante el 55 % del ciclo y se desvanece; el resto del ciclo, nada. */
+    .pulso { fill: none; stroke: var(--c-hot); stroke-linecap: round; stroke-dasharray: .07 1.2; stroke-dashoffset: .07; opacity: 0;
+      filter: drop-shadow(0 0 6px color-mix(in srgb, var(--c-hot) 70%, transparent)); animation: pulso var(--d) linear var(--r) infinite; }
+    @keyframes pulso {
+      0% { stroke-dashoffset: .07; opacity: 0; }
+      6% { opacity: .95; }
+      48% { opacity: .85; }
+      55% { stroke-dashoffset: -1; opacity: 0; }
+      100% { stroke-dashoffset: -1; opacity: 0; }
+    }
+    /* Eco: la partícula se enciende un instante cuando el pulso de su curva pasa por ella. */
+    .eco { fill: none; stroke: var(--c-hot); stroke-width: 1.2; opacity: 0; transform-box: fill-box; transform-origin: center;
+      animation: eco var(--d) var(--ease-out) var(--r) infinite; }
+    @keyframes eco {
+      0% { opacity: 0; transform: scale(.5); }
+      3% { opacity: .9; transform: scale(1.2); }
+      12% { opacity: 0; transform: scale(1.9); }
+      100% { opacity: 0; transform: scale(1.9); }
+    }
+    /* Conexión ocasional: visible solo un momento de cada ciclo. */
+    .ocasional { stroke: var(--c-hot); stroke-width: 1; opacity: 0; animation: ocasional var(--d) ease-in-out var(--r) infinite; }
+    @keyframes ocasional { 0%, 40% { opacity: 0; } 50% { opacity: .42; } 60%, 100% { opacity: 0; } }
 
     /* Paleta del campo por tema (Figma: teal #0E7C86 · cian #0593C6 en claro; #3FD6C0 · #35B6E8 · #8FE3F2 en oscuro). */
     :host {
@@ -69,7 +105,6 @@ const FILAS = [0, 1, 2, 3, 4].map((i) => ({ y: 80 + i * 38, w: 70 + ((i * 37) % 
       to   { transform: translate(var(--dx), var(--dy)); opacity: calc(var(--o) * .8); }
     }
     .conexion { stroke: var(--c-hot); stroke-width: 1; opacity: 0; transition: opacity 260ms linear; }
-    .bloom { transform: translate(calc(var(--px, 0) * 6px), calc(var(--py, 0) * 4px)); transition: transform 900ms var(--ease-out); }
 
     /* Rail de salida (Figma: línea de 2 px #0593C6 .9 → #0E7C86 .15 con halo; nodos de 16 px; aprobados rellenos, pendientes con centro vacío). */
     .rail-linea { fill: none; stroke: url(#grad-rail); stroke-width: 2; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--c-hot) 50%, transparent)); }
@@ -108,20 +143,42 @@ const FILAS = [0, 1, 2, 3, 4].map((i) => ({ y: 80 + i * 38, w: 70 + ((i * 37) % 
     .h-resalte { left: 18px; top: 154px; width: 214px; height: 30px; background: rgb(var(--h-resalte) / var(--h-resalte-a, .5)); border: 1px solid rgb(var(--h-resalte-borde) / .9); box-sizing: border-box; box-shadow: 0 0 10px rgb(var(--h-resalte-borde) / .5); }
     .h-visto { position: absolute; left: 200px; top: 282px; width: 22px; height: 22px; fill: none; stroke: var(--h-visto); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 
+    /* Pantallas pequeñas: sin saturar (sin capa lejana, ecos ni conexiones ocasionales; un solo pulso). */
+    @media (width < 1024px) {
+      svg.capa.g-lejana, .eco, .ocasional, .pulso:not(.p0) { display: none; }
+    }
     /* Estado estático: reduced-motion o preferencia de la persona. Todo queda legible y quieto. */
-    :host(.estatico) .curva, :host(.estatico) .nodo circle, :host(.estatico) .cometa { animation: none; }
-    :host(.estatico) .cometa { display: none; }
-    :host(.estatico) .nodo, :host(.estatico) .bloom, :host(.estatico) .conexion { transition: none; }
+    :host(.estatico) .curva, :host(.estatico) .nodo circle, :host(.estatico) .cometa, :host(.estatico) svg.capa { animation: none; }
+    :host(.estatico) .cometa, :host(.estatico) .pulso, :host(.estatico) .eco, :host(.estatico) .ocasional { display: none; }
+    :host(.estatico) .nodo, :host(.estatico) .curvas, :host(.estatico) .conexion { transition: none; }
     @media (prefers-reduced-motion: reduce) {
-      .curva, .nodo circle, .cometa { animation: none; }
-      .cometa { display: none; }
-      .nodo, .bloom, .conexion { transition: none; }
+      .curva, .nodo circle, .cometa, svg.capa { animation: none; }
+      .cometa, .pulso, .eco, .ocasional { display: none; }
+      .nodo, .curvas, .conexion { transition: none; }
     }
     /* Pestaña oculta: se congela todo. */
-    :host(.pausado) .curva, :host(.pausado) .nodo circle, :host(.pausado) .cometa { animation-play-state: paused; }
+    :host(.pausado) .curva, :host(.pausado) .nodo circle, :host(.pausado) .cometa, :host(.pausado) svg.capa,
+    :host(.pausado) .pulso, :host(.pausado) .eco, :host(.pausado) .ocasional { animation-play-state: paused; }
   `],
   template: `
     <div class="lienzo">
+      <div class="curvas">
+        @for (g of grupos; track g.id) {
+          <svg class="capa" [class]="'capa g-' + g.id" [attr.viewBox]="'0 0 ' + ancho + ' ' + alto" focusable="false"
+               [style.--giro]="g.giro + 'deg'" [style.--d]="g.dur + 's'" [style.--cx]="convergencia.x + 'px'" [style.--cy]="convergencia.y + 'px'">
+            @for (c of g.curvas; track c.id) {
+              <path class="curva" [attr.d]="c.d" [attr.stroke-width]="c.ancho"
+                    [attr.stroke]="'url(#' + (c.caliente ? 'gh' : 'gc') + (c.cian ? '-a2' : '-a1') + ')'"
+                    [class.caliente]="c.caliente"
+                    [style.--om]="c.opacidad" [style.--d]="c.dur + 's'" [style.--r]="c.retraso + 's'" />
+            }
+            @for (p of g.pulsos; track p.curva) {
+              <path class="pulso" [class]="'pulso p' + p.indice" [attr.d]="p.d" pathLength="1" stroke-width="2.4"
+                    [style.--d]="p.dur + 's'" [style.--r]="p.retraso + 's'" />
+            }
+          </svg>
+        }
+      </div>
       <svg class="trazos" [attr.viewBox]="'0 0 ' + ancho + ' ' + alto" focusable="false">
         <defs>
           <linearGradient id="gc-a1" x1="0" x2="1" y1="0" y2="0">
@@ -144,22 +201,21 @@ const FILAS = [0, 1, 2, 3, 4].map((i) => ({ y: 80 + i * 38, w: 70 + ((i * 37) % 
           </linearGradient>
         </defs>
 
-        <g class="bloom"><g>
-          @for (c of campo.curvas; track c.id) {
-            <path class="curva" [attr.d]="c.d" [attr.stroke-width]="c.ancho"
-                  [attr.stroke]="'url(#' + (c.caliente ? 'gh' : 'gc') + (c.cian ? '-a2' : '-a1') + ')'"
-                  [class.caliente]="c.caliente"
-                  [style.--om]="c.opacidad" [style.--d]="c.dur + 's'" [style.--r]="c.retraso + 's'" />
-          }
-        </g></g>
-
         <g>
+          @for (o of campo.ocasionales; track o.a) {
+            <line class="ocasional" [attr.x1]="campo.nodos[o.a].x" [attr.y1]="campo.nodos[o.a].y" [attr.x2]="campo.nodos[o.b].x" [attr.y2]="campo.nodos[o.b].y"
+                  [style.--d]="o.dur + 's'" [style.--r]="o.retraso + 's'" />
+          }
           @for (n of campo.nodos; track n.id) {
             <g class="nodo">
               <circle [attr.cx]="n.x" [attr.cy]="n.y" [attr.r]="n.r"
                       [style.--o]="n.opacidad" [style.--d]="n.dur + 's'" [style.--r]="n.retraso + 's'"
                       [style.--dx]="n.dx + 'px'" [style.--dy]="n.dy + 'px'" />
             </g>
+          }
+          @for (e of campo.ecos; track e.nodo + '-' + e.dur) {
+            <circle class="eco" [attr.cx]="campo.nodos[e.nodo].x" [attr.cy]="campo.nodos[e.nodo].y" [attr.r]="campo.nodos[e.nodo].r * 2.4"
+                    [style.--d]="e.dur + 's'" [style.--r]="e.retraso + 's'" />
           }
           @for (i of conexiones; track i) { <line class="conexion" /> }
         </g>
@@ -199,6 +255,13 @@ export class SignalFieldComponent implements AfterViewInit, OnDestroy {
   protected readonly doc = DOC;
   protected readonly rail = RAIL;
   protected readonly campo = generarCampo();
+  protected readonly convergencia = CONVERGENCIA;
+  /** Grupos de movimiento con sus curvas y pulsos (cada uno se dibuja en su propio `<svg>` para moverse en la GPU). */
+  protected readonly grupos = (['lejana', 'superior', 'centro', 'inferior'] as const).map((id: GrupoCurva) => ({
+    id, ...MOVIMIENTO_GRUPO[id],
+    curvas: this.campo.curvas.filter((c) => c.grupo === id),
+    pulsos: this.campo.pulsos.map((p, indice) => ({ ...p, indice, d: this.campo.curvas[p.curva].d })).filter((p) => this.campo.curvas[p.curva].grupo === id),
+  }));
   protected readonly conexiones = [0, 1, 2];
   protected readonly filas = FILAS;
 
@@ -209,7 +272,7 @@ export class SignalFieldComponent implements AfterViewInit, OnDestroy {
   private lienzo!: HTMLElement;
   private nodosEl: SVGGElement[] = [];
   private lineasEl: SVGLineElement[] = [];
-  private bloomEl: SVGGElement | null = null;
+  private bloomEl: HTMLElement | null = null;
   private railEl: SVGGElement | null = null;
   private mq: MediaQueryList | null = null;
   private observador: ResizeObserver | null = null;
@@ -243,7 +306,7 @@ export class SignalFieldComponent implements AfterViewInit, OnDestroy {
     this.lienzo = el.querySelector('.lienzo') as HTMLElement;
     this.nodosEl = Array.from(el.querySelectorAll<SVGGElement>('.nodo'));
     this.lineasEl = Array.from(el.querySelectorAll<SVGLineElement>('.conexion'));
-    this.bloomEl = el.querySelector<SVGGElement>('.bloom');
+    this.bloomEl = el.querySelector<HTMLElement>('.curvas');
     this.railEl = el.querySelector<SVGGElement>('.rail');
     this.mq = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
     this.mq?.addEventListener('change', this.alCambiarMovimiento);

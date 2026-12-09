@@ -1729,6 +1729,77 @@ Pantalla propia, independiente de las Mesas de EPS y de Actas (`features/rut`, r
 - **/validacion-documental, pase de fidelidad a 1440 × 1024 (F1 Dark, F2 Light, F3 crítica):** valores leídos del Figma por MCP (cajas, colores, tipografía, sombras). Cola de 340 px como feed con pestañas compactas (Todos · Pendientes · Problemas · Míos · Reservas, con sus cifras) y filtros avanzados en un disclosure dentro de la búsqueda; fila activa con profundidad tonal, luz de borde y línea de señal; encabezado compacto (id · periodo, modalidad · empresa, metadatos en una línea); Document Signal a 128 px por nodo con halo del activo; progreso «N /T» con leyenda; bahía grafito/hielo con el visor en una píldora técnica (página, zoom, ajuste, ampliar) y el papel flotante; inspector continuo numerado con la comparación como hoja clara; barra de decisión al pie del inspector. La piel de los motores vive en dos componentes sin encapsulación (`VdPielBahiaComponent`, `VdPielInspectorComponent`) anclados en `#vd-motor` (antes se repetía en los cuatro envoltorios). Estados vacío/procesando/aprobado con Topology Orb y loader Document Signal (`vd-estados.component.ts`). Contraste MEDIDO sobre píxeles reales: 42/42 textos ≥ 4,5:1 en cada tema; para lograrlo se ajustaron, solo donde el Figma no llegaba, el tenue oscuro dentro de la Mesa (#94AEAC), `--status-success` claro (#0A7366), `--status-pending` claro (#45606E) y la leyenda del progreso en claro. Sin aumento de presupuestos.
 - **Límites conocidos:** los acordeones 04–06 del inspector siguen siendo las pestañas propias de cada motor; no existen «Anterior»/«Siguiente estudiante» en la API actual (no se inventaron); los puntos de la cola no distinguen crítico (el resumen no trae criticidad); la comparación visual completa contra Figma (F3, F7, F9–F13) y la medición de fps están pendientes; presupuesto de CSS por componente subido a 12 kB (aviso).
 
+#### 7.34.1 Identidad SIPRA, menú lateral y Signal Field vivo (7 de diciembre de 2026)
+
+**Alcance:** solo presentación; rutas, permisos, sesión y autenticación sin cambios.
+
+- **Marca** (`shared/utils/marca-geometria.ts` + `shared/components/marca.component.ts`). La geometría se trazó (9 de
+  diciembre de 2026) desde los TRES LOGOS APROBADOS, guardados como referencia de diseño en
+  `docs/diseno/referencias-marca-sipra/` (PNG «Imagen de ChatGPT 7 dic 2026…»: `-1` isotipo, `-2` logo horizontal, `-3`
+  icono de app; fuera de `src`, no entran al bundle). Son la referencia visual definitiva.
+  - «S» de DOS trayectorias iguales (B es A girada 180° sobre (24, 24)) en una retícula de 48: cada una nace en un
+    nodo terminal anular, dobla en dos vértices redondeados (diagonales de ~37°) y termina en el centro con un corte
+    oblicuo paralelo a la otra diagonal. Ancho 6,5; radios exterior 8,45 e interior 1,95; anillo de 3,7 con hueco de 1,6
+    (transparente: deja ver el fondo, sin máscaras). Degradado diagonal luminoso → profundo, como las referencias.
+  - Las trayectorias son contornos RELLENOS (bordes exactos en cualquier renderizador); `MARCA_EJE_*` es su línea media
+    para la señal animada.
+  - Método: ajuste paramétrico contra la máscara de cada PNG, promedio normalizado de los ajustes y redondeo a la
+    retícula. Coincidencia (IoU) con la geometría final: 0,899 con el isotipo y 0,905 con el icono; la diferencia
+    restante es la asimetría y el antialias de los PNG generados.
+  - Logo horizontal como el aprobado: símbolo + «SIPRA» en negrita (800), mayúscula ≈ 65 % del símbolo, separación
+    ≈ 15 %, sin descriptor. Los SVG estáticos usan texto (Geist con respaldo); en la aplicación sale con la fuente
+    Geist cargada.
+  - Hay una sola geometría para el isotipo, el logo horizontal, el favicon, los iconos de la aplicación y las variantes
+    claro, oscuro y monocromo de `assets/marca`. Una prueba compara los SVG con las constantes y verifica la simetría.
+  - Es SVG vectorial, sin raster ni dependencias. Los PNG de 16, 32, 192 y 512 px se rasterizan desde esos mismos SVG.
+    Los PNG de referencia NO se usan como logo.
+  - A 24 px: ancho de 3,25 px, hueco del nodo de 1,6 px y canales de ≥ 2,3 px.
+- **Color por tokens.** Primitivos `--p-marca-luz` (#16D8C5), `--p-marca-media` (#079F9A), `--p-marca-media-osc`
+  (#067F7B) y `--p-marca-petroleo` (#043C43). Semánticos `--marca-trazo-a` y `--marca-trazo-b`:
+  - en oscuro, luz y media;
+  - en claro, media oscurecida y petróleo, con ≥ 3:1 medido como objeto gráfico;
+  - el menú, que es oscuro en ambos temas, fija siempre la versión para fondo oscuro.
+
+  No hay morado ni azul eléctrico.
+- **Favicon y manifest.** Símbolo blanco sobre un degradado teal → petróleo. El manifest trae el SVG (`any`), los PNG
+  192/512 y un icono `maskable` con zona segura; `theme_color` es #043C43.
+- **Menú lateral.** La cabecera muestra el logo horizontal; contraído, solo el isotipo centrado. Las entradas miden
+  42 px y llevan iconos de 20 px con trazo 1,8 (los del sprite).
+  - Ruta activa «recibiendo señal»: fondo teal muy translúcido en degradado, señal vertical de 2 px en el borde, un
+    nodo de 6 px con brillo tenue (el único brillo) y texto más brillante.
+  - Hover: se desplaza 2 px como máximo y aparece la señal lateral. No hay zoom ni rebote; con movimiento reducido,
+    no hay desplazamiento.
+  - Grupos: 10,5 px, tracking 0,16 em, contraste menor (≥ 4,5:1) y 22 px de aire antes de cada grupo.
+- **Signal Field** (`campo-senal.ts`, `signal-field.component.ts`). Conserva las mismas líneas, puntos, nodos y
+  conexiones del frame, con tres capas de movimiento:
+  1. líneas lejanas con un vaivén de 20 s;
+  2. líneas principales con un vaivén de 9 a 16 s, mayor en las exteriores. Cada grupo es un `<svg>` propio que GIRA
+     menos de 1,5° alrededor de la convergencia: el punto de entrada al documento no se mueve y la animación se
+     compone en la GPU;
+  3. tres pulsos por `stroke-dashoffset` sobre las curvas calientes, con ciclos de 11, 15 y 19 s, desfasados.
+
+  Además:
+  - las partículas de cada curva con pulso se encienden un instante cuando pasa la señal (ecos sincronizados por
+    cálculo, sin trabajo por fotograma);
+  - hay hasta tres conexiones ocasionales entre partículas cercanas;
+  - las posiciones del frame no cambian: el PRNG se consume en el mismo orden;
+  - con `prefers-reduced-motion` la escena queda estática y sin pulsos. Por debajo de 1024 px se omiten la capa
+    lejana, los ecos, las conexiones ocasionales y dos de los tres pulsos.
+- **Login.** La marca de arriba a la izquierda es el logo horizontal, como imagen con nombre accesible.
+  - El botón principal lleva la «G» multicolor oficial de Google: local, sin recolorear, de 18 px sobre un fondo
+    blanco y con `aria-hidden`. Conserva la flecha y el chaflán.
+  - Por debajo de 1024 px el orden es marca, panel de acceso, titular y una franja compacta del campo.
+  - En anchos estrechos el texto del botón pasa a dos líneas; nunca se trunca.
+- **Verificación.** Pruebas web 665/665; nuevas: `marca-sipra.spec.ts` y casos agregados en `campo-senal` y
+  `shell-navegacion`. Lint con 0 advertencias, typecheck limpio y build de producción sin avisos de presupuesto.
+  - Se revisó en Chromium contra el build de producción, con un servidor local y datos sintéticos, en 1440 × 1024,
+    1366 × 768, 1024 × 768, 768 × 1024 y 390 × 844: sin desborde horizontal y sin solapes entre la marca, el panel y
+    el titular.
+  - Oscuro, claro, menú expandido, contraído y cajón móvil.
+  - Teclado: foco visible; el cajón devuelve el foco.
+  - Movimiento reducido: escena estática, sin pulsos.
+  - Se verificó que las 4 capas giran y los pulsos avanzan.
+
 ### 7.35 IA de rescate documental (diseño y subfase 1.1)
 
 **Principio: local primero; la IA solo cuando aporta.** Cuando la lectura de un documento (texto nativo, QR, OCR y
@@ -2670,6 +2741,97 @@ documentos de varias páginas giradas.
 **Riesgo conocido.** Una página SIN ninguna lectura útil sigue leyendo todos los giros completos, más 3 sondeos: es más cara
 que antes. Ocurre con texto legítimo de menos de 60 caracteres o con una foto con algo de «ruido» reconocido como
 caracteres.
+
+#### 7.40.3 Rendimiento: cola continua (P4) y carril lento (P5)
+
+**Motivo.** Con lotes, `pasoContenido` toma concurrencia × factor documentos, espera a que TODOS terminen
+(`enParalelo`) y recién entonces persiste, recalcula identidades y valida, con 0 documentos en proceso. Un OCR extremo
+(80–140 s en producción) deja ociosos los demás espacios hasta el fin del lote, y el segundo motor OCR con ellos.
+
+**P4 · cola continua** (`CONTINGENCIA_S3_COLA_CONTINUA`, `false` por defecto; con `false` el paso es el de lotes, sin
+cambios). Hay hasta `concurrencia` documentos en proceso; cuando uno termina entra el siguiente.
+- **Cota de «leyendo».** En proceso + tomados sin empezar + calculados sin persistir ≤ concurrencia × factor, la misma
+  cota de un lote. La toma es la misma consulta (`FOR UPDATE SKIP LOCKED`, mismo orden de prioridad); se repone cuando
+  quedan menos de la mitad de los espacios en espera.
+- **Un ÚNICO escritor por micro-lotes.** Se vacía al juntar K resultados (`CONTINGENCIA_S3_PERSISTIR_CADA`, 6 por
+  defecto = la concurrencia) o cuando el resultado más viejo cumple T ms (`CONTINGENCIA_S3_PERSISTIR_MS`, 10 s, muy por
+  debajo de los 120 s del arriendo). Nunca hay dos micro-lotes a la vez: `registrarMicroLote` bloquea la fila de la
+  ejecución y las identidades se leen y escriben por carpeta. Los demás espacios siguen leyendo mientras se persiste.
+- **`registrarMicroLote`.** Resultados, devoluciones y reintentos van en UNA transacción con control de arriendo. Cada
+  `UPDATE` exige `estado_proceso = 'leyendo'` y la ejecución; si una fila no cuadra, `RegistroContinuoInconsistente`
+  revierte todo, así que un documento nunca se cuenta dos veces. Antes, `devolverACola` y `reencolar` corrían fuera de
+  la transacción y sin control de arriendo; con P4 ya no.
+- **`recuperarLecturasInterrumpidas` NUNCA corre con documentos en proceso.** El cierre de la cola (`cerrarCola`, la
+  misma lógica de siempre) solo llega en un paso cuya primera toma no trae nada.
+- **Arriendo.** Usa el mismo latido de 30 s durante todo el paso. Si se pierde, no se toman más documentos, no se
+  escribe NADA, se espera a lo que está en proceso y el paso devuelve `detenido`, igual que con lotes.
+- **Pausa y cancelación.** Se consultan cada 5 s. Al detectarlas, no se toman más documentos, lo tomado sin empezar
+  vuelve a la cola (sin contar el intento), se termina lo que está en proceso, se persiste y el paso siguiente aplica
+  la pausa.
+- **SIGTERM.** `TrabajadorEvaluacionS3.detener()` avisa al caso de uso (`solicitarDetencion`). El paso deja de tomar
+  documentos y hace UN vaciado inmediato de lo ya calculado y de lo tomado sin empezar. Lo que está en proceso queda
+  «leyendo» y se recupera al retomar el arriendo. Con lotes, todo lo ya calculado del lote se perdía.
+- **S3 no disponible.** No se toman más documentos; el documento vuelve a la cola sin contar el intento; se persiste
+  el resto y se lanza el primer error. Es la misma semántica de los lotes y de su reanudación automática.
+- **Memoria.** La regla es la misma (RSS > máximo ⇒ 1 documento en proceso), pero se revisa antes de CADA toma.
+- **Métricas.** Las líneas `metricas_s3` (ahora por micro-lote) y una nueva `metricas_s3_cola`: `en_proceso`,
+  `carril_lento`, `en_espera`, `ocioso_ms`, `promovidos_lentos` y `vaciados`. Solo cantidades y milisegundos.
+
+**P5 · carril lento** (`CONTINGENCIA_S3_CARRIL_LENTO`, `false` por defecto; EXIGE P4, si no, el arranque falla).
+- Un documento con más de `CONTINGENCIA_S3_CARRIL_LENTO_MS` en proceso (30 s por defecto) pasa al carril lento, con
+  un máximo de `CONTINGENCIA_S3_CARRIL_LENTO_MAX` a la vez (2 por defecto, de 1 a 4), y libera su espacio para otro.
+- Nunca se cancela ni cambia su resultado: solo deja de frenar la cola.
+- «Leyendo» queda ≤ concurrencia × factor + el máximo del carril. Con memoria reducida no se promueve ninguno.
+
+**Sin cambio funcional.** `VERSION_EVALUADOR` (`evaluacion/5`), el OCR adaptativo, la clasificación, la identidad, la
+validación y los resultados no cambian: `evaluarDocumento` es el mismo; solo cambia el orden en que terminan y se
+persisten los documentos. No hay migraciones.
+
+**Pruebas** (`test/evaluacion-s3-cola-continua.spec.ts`, 22):
+- equivalencia P3 = P4 y P4+P5 = P4, con cada documento contado una vez;
+- el documento lento no frena a los demás;
+- cotas de proceso y de «leyendo»; un único escritor;
+- sin recuperación de «leyendo» con documentos en proceso;
+- vaciado por K y por T;
+- reversión del micro-lote inconsistente;
+- arriendo perdido, SIGTERM, pausa, S3 no disponible, reintentos y memoria;
+- máximo de lentos;
+- configuración.
+
+**Benchmark en la imagen Alpine de la API.** Fecha: 7 de diciembre de 2026, sin publicar ni desplegar.
+- Entorno: `--cpus 4 --memory 4g --network none`, contra `/app/dist`. Repositorio y S3 en memoria, con latencia de base
+  SIMULADA (registro 120 ms, toma 15 ms, un supuesto).
+- Configuración de las tres variantes: concurrencia 6, OCR 2 / PDF 2, lote ×2 y OCR adaptativo activo. Todo se tomó
+  de `interpretarEntrada`.
+- Corpus sintético de 14 tipos × 8 = 112 documentos, con 8 OCR EXTREMOS: 2 páginas grandes, densas y giradas 180°,
+  de ~21 s solos.
+- 3 rondas con el orden rotado. «Estable» = docs/min hasta el 90 % de los documentos, para excluir la cola final de
+  cada corrida.
+
+| Config. | docs/min (r1/r2/r3) | prom. | estable | p50 ms | p95 ms | máx ms | núcleos | RSS MB | espacios ociosos | espera de barrera |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| P3 | 31,7 / 36,2 / 40,5 | 36,1 | 39,7 | 3.880 | 17.540 | 23.179 | 1,79 | 586 | 48,6 % | 547 s·espacio |
+| P4 | 35,2 / 42,6 / 47,6 | 41,8 | 44,4 | 6.143 | 24.984 | 30.108 | 2,30 | 604 | 7,8 % | 0 |
+| P4+P5 | 41,6 / 39,5 / 47,1 | 42,7 | 45,7 | 5.809 | 24.665 | 28.021 | 2,29 | 600 | 4,6 % | 0 |
+
+- **P4 frente a P3: ×1,157 docs/min (×1,118 en régimen estable).** P4 queda por encima en las 3 rondas: +11 %, +18 % y
+  +18 %, comparando dentro de cada ronda porque el equipo tuvo una deriva entre rondas.
+- La CPU útil sube de 1,79 a 2,30 núcleos y los espacios ociosos bajan del 48,6 % al 7,8 %.
+- Equivalencia funcional del 100 %: 0 diferencias en 9 × 112 documentos.
+- Intentos de OCR idénticos (256 en todas las corridas); cada documento se contó una vez; nunca hubo dos escritores.
+- «Leyendo» quedó ≤ 12 (≤ 13 con P5); 0 errores; `llamadasList` sin uso.
+- **El precio es la latencia por documento**, no el resultado: p50 +58 % y p95 +42 %. Con más documentos en proceso,
+  cada uno espera más por los 2 motores OCR. Para un procesamiento histórico importa el rendimiento total, no la
+  latencia individual.
+- **P5 sobre P4: no concluyente** (+18 %, −7 % y −1 % por ronda; ×1,02 en promedio). Sin una mejora clara, se deja
+  apagado.
+- **Corpus corto:** con 42 documentos (3 extremos), la cola final domina el tiempo total y P4 quedó en ×0,88 frente a
+  P3, con una dispersión entre rondas de ±20 %. El efecto de P4 solo se ve con un volumen suficiente: hay que validarlo
+  en el Job real con las métricas `metricas_s3_cola`.
+
+**Recomendación.** Activar P4 (`CONTINGENCIA_S3_COLA_CONTINUA=true`) primero en una ventana controlada del Job dev y
+comparar `metricas_s3` / `metricas_s3_cola` contra el tramo anterior. P5 queda apagado hasta tener evidencia de
+producción, donde los extremos son de 80–140 s.
 
 ### 7.41 Evaluación documental S3 · etapa de rescate con IA (opción B, apagada de fábrica)
 
@@ -4733,6 +4895,44 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.67.1 — 9 de diciembre de 2026
+
+- Web (§7.34.1): la marca se retrazó desde los tres logos aprobados (isotipo, horizontal e icono de app) en
+  `assets/marca`. Reemplaza la geometría aproximada de 0.67.0.
+  - Trayectorias como contornos rellenos con corte oblicuo, nodos anulares con hueco transparente y degradado diagonal.
+  - Logo horizontal: símbolo + «SIPRA» en negrita, sin descriptor.
+  - Variantes nuevas: isotipo y logo horizontal monocromo (claro y oscuro). Favicon, icono de app (`maskable`) y PNG
+    regenerados desde la misma geometría.
+- Verificación: pruebas web, lint, typecheck y build de producción; capturas del login, del menú expandido y
+  contraído y del favicon; lámina de comparación contra los PNG de referencia.
+
+### 0.67.0 — 7 de diciembre de 2026
+
+- Trabajador S3 (§7.40.3), P4: cola continua detrás de `CONTINGENCIA_S3_COLA_CONTINUA` (`false` por defecto).
+  - Persiste por micro-lotes (`CONTINGENCIA_S3_PERSISTIR_CADA` = 6, `CONTINGENCIA_S3_PERSISTIR_MS` = 10 s) con un
+    único escritor.
+  - `registrarMicroLote` hace todo en una transacción con control de arriendo y exige `leyendo`; si algo no cuadra,
+    se revierte.
+  - Nunca recupera «leyendo» con documentos en proceso.
+  - Ante SIGTERM persiste lo ya calculado.
+- P5: carril lento detrás de `CONTINGENCIA_S3_CARRIL_LENTO` (`false` por defecto; exige P4), con umbral de 30 s y un
+  máximo de 2. No cancela documentos ni cambia resultados.
+- Métrica nueva `metricas_s3_cola`. Benchmark del repositorio con las configuraciones `p4` y `p4p5`.
+- Sin cambio funcional: `VERSION_EVALUADOR` sigue en `evaluacion/5`; el OCR adaptativo, la clasificación, la identidad
+  y la validación no cambian; sin migraciones.
+- Web (§7.34.1): identidad SIPRA definitiva.
+  - S de dos trayectorias con dos nodos, con una sola geometría para el isotipo, el logo horizontal, el favicon y los
+    iconos.
+  - Tokens de marca nuevos y manifest actualizado.
+  - Menú lateral rediseñado: ruta activa «recibiendo señal» y grupos discretos.
+  - Signal Field en tres capas: vaivén lento, vaivén de las principales y pulsos con ecos.
+  - Botón de Google Workspace con la «G» oficial local.
+  - Login móvil con el acceso primero.
+- Verificación:
+  - API: `lint` con 0 advertencias, `tsc` limpio y `npm test` con 158 suites y 4.006 pruebas (22 nuevas de P4/P5).
+  - Web: `lint`, typecheck, 665/665 pruebas y build de producción.
+  - Benchmark Alpine P3/P4/P4+P5 (§7.40.3).
 
 ### 0.66.0 — 2 de diciembre de 2026
 

@@ -3,8 +3,10 @@ import { Readable } from 'node:stream';
 import { EvaluacionS3UseCase, type ConfiguracionEvaluacionS3 } from '../src/application/use-cases/contingencia-s3/evaluacion-s3.use-case';
 import { clasificarPorNombre } from '../src/domain/contingencia-s3/evaluacion-s3';
 import type {
-  CambiosEjecucion, DocumentoEnCola, EjecucionEvaluacion, EvaluacionS3RepositorioPort, EvaluadorContenidoPort, MetricasLote, ResultadoEvaluacionDocumento,
+  CambiosEjecucion, DocumentoEnCola, EjecucionEvaluacion, EvaluacionS3RepositorioPort, EvaluadorContenidoPort, MetricasLote, MicroLoteContenido,
+  ResultadoEvaluacionDocumento,
 } from '../src/domain/ports/out/evaluacion-s3.port';
+import { RegistroContinuoInconsistente } from '../src/domain/ports/out/evaluacion-s3.port';
 import { CifradorPiiS3 } from '../src/infrastructure/contingencia-s3/cifrador-pii-s3';
 
 /**
@@ -39,6 +41,13 @@ export class RepoEvaluacionMemoria {
   readonly registros: Array<{ resultados: number; metricas: MetricasLote; cambios: CambiosEjecucion }> = [];
   readonly reencolarObsoletosVersiones: string[] = [];
   tomados: number[] = [];
+  readonly microLotes: Array<{ resultados: number; devolver: number; reintentar: number }> = [];
+  /** Cuántas veces se contó cada documento como evaluado: debe ser 1 (detecta conteos dobles). */
+  readonly vecesContado = new Map<string, number>();
+  /** Lo que devuelve `obtener` (pausa o cancelación solicitadas durante la cola continua). */
+  control: Partial<EjecucionEvaluacion> = {};
+  /** Recuperaciones de «leyendo» (la cola continua no debe recuperar con documentos en proceso). */
+  recuperaciones = 0;
   dueno = DUENO;
 
   agregar(o: { nombre: string; extension: string | null; contenido: Buffer; carpeta?: string }): ObjetoMemoria {
@@ -77,9 +86,31 @@ export class RepoEvaluacionMemoria {
     for (const r of rs) {
       this.objetos.get(r.objetoId)!.estado = r.estado;
       this.resultados.set(r.objetoId, r);
+      this.vecesContado.set(r.objetoId, (this.vecesContado.get(r.objetoId) ?? 0) + 1);
     }
     this.registros.push({ resultados: rs.length, metricas, cambios });
     return true;
+  }
+
+  /** P4: micro-lote con las mismas garantías del adaptador (solo documentos «leyendo»; si no, se revierte). */
+  async registrarMicroLote(_id: string, dueno: string, lote: MicroLoteContenido, metricas: MetricasLote, cambios: CambiosEjecucion): Promise<boolean> {
+    if (dueno !== this.dueno) return false;
+    this.microLotes.push({ resultados: lote.resultados.length, devolver: lote.devolver.length, reintentar: lote.reintentar.length });
+    const todos = [...lote.resultados.map((r) => r.objetoId), ...lote.devolver, ...lote.reintentar];
+    if (todos.some((id) => this.objetos.get(id)?.estado !== 'leyendo')) throw new RegistroContinuoInconsistente();
+    for (const r of lote.resultados) {
+      this.objetos.get(r.objetoId)!.estado = r.estado;
+      this.resultados.set(r.objetoId, r);
+      this.vecesContado.set(r.objetoId, (this.vecesContado.get(r.objetoId) ?? 0) + 1);
+    }
+    for (const id of lote.devolver) { const o = this.objetos.get(id)!; o.estado = 'pendiente_contenido'; o.intentos = Math.max(0, o.intentos - 1); }
+    for (const id of lote.reintentar) this.objetos.get(id)!.estado = 'pendiente_contenido';
+    this.registros.push({ resultados: lote.resultados.length, metricas, cambios });
+    return true;
+  }
+
+  async obtener(): Promise<EjecucionEvaluacion | null> {
+    return ejecucionEvaluando(this.control);
   }
 
   async guardar(_id: string, dueno: string, cambios: CambiosEjecucion, segundos: number): Promise<boolean> {
@@ -88,6 +119,7 @@ export class RepoEvaluacionMemoria {
   }
 
   async recuperarLecturasInterrumpidas(): Promise<number> {
+    this.recuperaciones += 1;
     let n = 0;
     for (const o of this.objetos.values()) if (o.estado === 'leyendo') { o.estado = 'pendiente_contenido'; n += 1; }
     return n;
