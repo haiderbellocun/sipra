@@ -1,0 +1,25 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; font-family: "Nunito", sans-serif; color: var(--color-ink); }
+    .s8-l1 { position: absolute; left: 0; right: 0; top: 330px; text-align: center; font: 900 128px/1 "Nunito"; letter-spacing: -0.02em; }
+    .s8-l2 { position: absolute; left: 0; right: 0; top: 480px; text-align: center; font: 900 128px/1 "Nunito"; letter-spacing: -0.02em; color: var(--color-accent-ink); }
+    .s8-firma { position: absolute; left: 0; right: 0; top: 720px; display: flex; justify-content: center; }
+    .s8-firma span { display: inline-flex; align-items: center; gap: 14px; padding: 16px 30px; border-radius: 999px; background: #fffdf8; font: 800 34px "Nunito";
+      color: var(--color-ink); box-shadow: 0 20px 40px -22px rgba(90, 60, 25, 0.4); }
+    .s8-firma i { width: 14px; height: 14px; border-radius: 50%; background: var(--color-sun); display: block; }
+  </style>
+  <div id="root" data-composition-id="s8" data-width="1920" data-height="1080">
+    <div class="s8-l1" id="s8-l1">Menos papeleo.</div>
+    <div class="s8-l2" id="s8-l2">Más tiempo para las personas.</div>
+    <div class="s8-firma" id="s8-firma"><span><i></i>SIPRA Prácticas · CUN</span></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#s8-l1", { opacity: 0, y: 50, scale: 0.92 }, { opacity: 1, y: 0, scale: 1, duration: 0.75, ease: "back.out(1.7)" }, 0.25);
+      tl.fromTo("#s8-l2", { opacity: 0, y: 50, scale: 0.92 }, { opacity: 1, y: 0, scale: 1, duration: 0.75, ease: "back.out(1.7)" }, 1.25);
+      tl.fromTo("#s8-firma", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.6, ease: "back.out(1.8)" }, 2.65);
+      window.__timelines["s8"] = tl;
+    })();
+  </script>
+</template>

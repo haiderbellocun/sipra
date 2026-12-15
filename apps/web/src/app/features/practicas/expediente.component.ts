@@ -28,8 +28,9 @@ import { guiaDocumento, lineaVersionAnterior } from './guia-documento';
 import { textoBandera } from './banderas';
 import { ExpedienteSenalComponent } from './expediente-senal.component';
 import { PracticaGobiernoComponent } from './practica-gobierno.component';
+import { PracticaHistorialComponent } from './practica-historial.component';
 
-type Pestana = 'documentos' | 'bitacora' | 'datos';
+type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
 
 /**
  * «Gestionar mi práctica» del SGP: avance por momentos, cargue y revisión de
@@ -40,7 +41,7 @@ type Pestana = 'documentos' | 'bitacora' | 'datos';
 @Component({
   selector: 'sipra-expediente',
   standalone: true,
-  imports: [FormsModule, DatePipe, DecimalPipe, RouterLink, EtiquetaPipe, PracticaGobiernoComponent, ActaEstudianteComponent, RutEstudianteComponent, CamaraEstudianteComponent,
+  imports: [FormsModule, DatePipe, DecimalPipe, RouterLink, EtiquetaPipe, PracticaGobiernoComponent, PracticaHistorialComponent, ActaEstudianteComponent, RutEstudianteComponent, CamaraEstudianteComponent,
     SenalEstadoComponent, TiraMetricasComponent, CargaSenalComponent, EstadoVacioComponent, ExpedienteSenalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
@@ -204,8 +205,8 @@ type Pestana = 'documentos' | 'bitacora' | 'datos';
             @if (cierre(); as c) {
               <div><dt>Cierre del proceso</dt><dd>
                 <ul><li [class.si]="c.documentosAprobados">{{ c.documentosAprobados ? '✓' : '○' }} 100 % aprobado</li>
-                  <li [class.si]="c.evaluaTuProceso">{{ c.evaluaTuProceso ? '✓' : '○' }} Evalúa tu proceso</li>
-                  <li [class.si]="c.calificacion">{{ c.calificacion ? '✓' : '○' }} Calificación docente</li></ul>
+                  <li [class.si]="c.calificacion">{{ c.calificacion ? '✓' : '○' }} Calificación docente</li>
+                  <li class="opcional" [class.si]="c.evaluaTuProceso">{{ c.evaluaTuProceso ? '✓' : '·' }} Evalúa tu proceso <span class="ver">(opcional)</span></li></ul>
                 @if (c.cerradaEn) { <span class="ver">Cerrado el {{ c.cerradaEn | date: 'd MMM y' }}</span> }
                 @else if (c.puedeCerrar && puedeCalificar()) { <button type="button" class="boton compacto boton--primario" (click)="cerrar()" [disabled]="guardando()">Cerrar proceso</button> }
               </dd></div>
@@ -223,6 +224,9 @@ type Pestana = 'documentos' | 'bitacora' | 'datos';
           <button type="button" role="tab" [class.activa]="pestana() === 'bitacora'" [attr.aria-selected]="pestana() === 'bitacora'" (click)="pestana.set('bitacora')">Bitácora ({{ bitacora().length }})</button>
         }
         <button type="button" role="tab" [class.activa]="pestana() === 'datos'" [attr.aria-selected]="pestana() === 'datos'" (click)="pestana.set('datos')">Datos de la práctica</button>
+        @if (puedeVerHistorial()) {
+          <button type="button" role="tab" [class.activa]="pestana() === 'historial'" [attr.aria-selected]="pestana() === 'historial'" (click)="pestana.set('historial')">Historial</button>
+        }
       </div>
 
       <!-- ── Documentos ─────────────────────────────────────────────────── -->
@@ -420,6 +424,7 @@ type Pestana = 'documentos' | 'bitacora' | 'datos';
                 @case ('evalua_tu_proceso') {
                   @if (cierre()?.evaluaTuProceso) { <div class="aviso aviso--ok">Ya respondió «Evalúa tu proceso». Se responde una sola vez.</div> }
                   @else {
+                    <p class="pista">Opcional: no es requisito para cerrar la práctica, pero su opinión ayuda a mejorar el proceso.</p>
                     @for (pregunta of cierre()?.preguntasEvaluaTuProceso ?? []; track $index; let i = $index) {
                       <div class="campo"><span class="et-campo">{{ i + 1 }}. {{ pregunta }}</span>
                         <div class="escala">@for (v of [1, 2, 3, 4, 5]; track v) { <label><input type="radio" [name]="'q' + i" [value]="v" [(ngModel)]="respuestas[i]" />{{ v }}</label> }</div></div>
@@ -431,7 +436,7 @@ type Pestana = 'documentos' | 'bitacora' | 'datos';
                 @case ('calificacion_docente') {
                   @if (!cierre()?.documentosAprobados) { <div class="aviso aviso--aviso">La calificación se registra con el 100 % de los documentos aprobados (hoy {{ cierre()?.porcentajeAprobado }} %).</div> }
                   <div class="campo" style="max-width:200px"><label for="cal-nota">Nota definitiva (0,0 a 5,0)</label><input id="cal-nota" type="number" min="0" max="5" step="0.1" [(ngModel)]="nota" /></div>
-                  <p class="pista">Aprueba desde 3,0. Si el estudiante ya respondió «Evalúa tu proceso», el proceso cierra al calificar.</p>
+                  <p class="pista">Aprueba desde 3,0. Con el 100 % de los documentos aprobados, el proceso cierra al calificar («Evalúa tu proceso» es opcional).</p>
                 }
                 @case ('plazo_subsanacion') {
                   <div class="campo"><span class="et-campo">Documentos pendientes</span>
@@ -483,9 +488,17 @@ type Pestana = 'documentos' | 'bitacora' | 'datos';
             }
             <div [class.separado]="puedeAdministrar() && !p.arlVerificada">
               @if (p.gobierno) { <sipra-practica-gobierno [practica]="p" (actualizada)="recargar()" /> }
-              @else { <div class="vacio">Los cambios de datos y de estado de la práctica los hacen coordinación y analista. El cierre ocurre solo cuando concurren las tres condiciones.</div> }
+              @else { <div class="vacio">Los cambios de datos y de estado de la práctica los hacen el docente asignado, coordinación, analista y administración. El cierre ocurre solo cuando concurren las tres condiciones.</div> }
             </div>
           </div>
+        </div>
+      }
+
+      <!-- ── Historial (solo lectura) ───────────────────────────────────── -->
+      @if (pestana() === 'historial' && puedeVerHistorial()) {
+        <div class="superficie">
+          <h2>Historial de cambios</h2>
+          <sipra-practica-historial [practicaId]="p.id" [version]="p.gobierno?.actualizadaEn" />
         </div>
       }
     }
@@ -535,6 +548,12 @@ export class ExpedienteComponent implements OnInit {
   /** El avance documental y el docente solo se muestran a quien los recibe del servidor. */
   readonly veAvance = computed(() => tieneRol(['estudiante', 'tutor', 'coordinador', 'analista', 'director', 'administrador'], this.sesion.rol()));
   readonly veDocente = computed(() => !tieneRol(['empresa', 'extension'], this.sesion.rol()));
+  /** Historial: internos; el docente, solo en la práctica que tiene asignada (el servidor lo vuelve a exigir). */
+  readonly puedeVerHistorial = computed(() => {
+    const rol = this.sesion.rol();
+    if (tieneRol(['coordinador', 'analista', 'director', 'administrador'], rol)) return true;
+    return rol === 'tutor' && this.practica()?.tutorId === this.sesion.sesion()?.id;
+  });
   readonly puedeVerBitacora = computed(() => tieneRol(['estudiante', 'tutor', 'coordinador', 'analista', 'director', 'administrador'], this.sesion.rol()));
   readonly puedeEscribir = computed(() => tieneRol(['estudiante', 'tutor', 'coordinador', 'analista', 'administrador'], this.sesion.rol()));
   readonly puedeCalificar = computed(() => tieneRol(['tutor', 'coordinador', 'analista', 'administrador'], this.sesion.rol()));

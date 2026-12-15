@@ -1,15 +1,18 @@
 import {
-  BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional,
+  BadRequestException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, Optional,
 } from '@nestjs/common';
 import { ParametrosUseCase } from '../administracion/parametros.use-case';
 import { randomUUID } from 'node:crypto';
 import {
-  CambioModalidadError, CompuertaArlError, DatosPractica, ESTADOS_OPERATIVOS, ETIQUETA_ESTADO_OPERATIVO, EstadoOperativo, EstadoPractica,
-  ModalidadPractica, Practica, ResponsableArlNoDefinidoError, SenalAcompanamiento, TransicionInvalidaError, responsableArlSugerido,
+  CompuertaArlError, DatosPractica, ESTADOS_OPERATIVOS, ESTADOS_RETROCEDEN_A_INSCRITA, ETIQUETA_ESTADO_OPERATIVO, EstadoOperativo,
+  EstadoPractica, FechasPracticaInvalidasError, ModalidadPractica, Practica, ResponsableArlNoDefinidoError, SenalAcompanamiento,
+  TransicionInvalidaError, responsableArlSugerido,
 } from '../../../domain/entities/practica.entity';
 import { definicionModalidad } from '../../../domain/entities/modalidad.entity';
 import { ModalidadNoOfertadaError } from '../../../domain/entities/periodo.entity';
 import { AccionAuditada } from '../../../domain/entities/auditoria.entity';
+import { ETIQUETA_ROL } from '../../dtos/usuario.dto';
+import { EntradaHistorial, proyectarHistorial, usuariosCitados } from './historial-practica';
 import { EstadoObligacion, TipoObligacion } from '../../../domain/entities/obligacion.entity';
 import {
   AUDITORIA_REPOSITORY, AuditoriaRepositoryPort, DOCUMENTO_REPOSITORY, DocumentoRepositoryPort,
@@ -23,7 +26,11 @@ import {
 import {
   ObligacionesDomainService,
 } from '../../../domain/services/obligaciones.domain-service';
-import { Rol, escuelasDeCoordinacion, Permiso, puedeModificarPractica } from '../../../domain/value-objects/rol.vo';
+import {
+  Rol, esCoordinacionOperativa, escuelasDeCoordinacion, Permiso, puedeCambiarEstadoPractica, puedeCorregirFechasPractica, puedeGobernarPracticaAmpliamente,
+  puedeModificarPractica,
+} from '../../../domain/value-objects/rol.vo';
+import { Nit } from '../../../domain/value-objects/nit.vo';
 import {
   ActualizarVacanteDto, CambiarEstadoOperativoDto, CrearPracticaDto, DestinoOperativoDto, GobiernoPracticaDto, ModificarPracticaDto,
   PracticaRespuestaDto,
@@ -55,8 +62,53 @@ const ETIQUETA_CAMPO: Readonly<Record<string, string>> = {
   area: 'área', cargo: 'cargo', tipoRemuneracion: 'remuneración', salario: 'salario', horario: 'horario',
   jefeInmediatoNombre: 'jefe inmediato', jefeInmediatoCargo: 'cargo del jefe', jefeInmediatoCorreo: 'correo del jefe',
   jefeInmediatoTelefono: 'teléfono del jefe', ciudad: 'ciudad', funcionesRelevantes: 'funciones', responsableArl: 'responsable de la ARL',
-  modalidad: 'modalidad',
+  modalidad: 'modalidad', fechaInicio: 'fecha de inicio', fechaFin: 'fecha de finalización', periodoAcademico: 'periodo',
+  empresaRazonSocial: 'empresa', empresaNit: 'identificación de la empresa', tutorId: 'docente facilitador',
+  horasRegistradas: 'horas', nota: 'nota',
 };
+
+// ── Gobierno de la práctica: registro de campos editables (permiso por campo; matriz en rol.vo.ts) ──
+type GrupoCampo = 'fechas' | 'datos' | 'amplia';
+const CAMPOS_VACANTE = [
+  'area', 'cargo', 'tipoRemuneracion', 'salario', 'horario', 'jefeInmediatoNombre', 'jefeInmediatoCargo',
+  'jefeInmediatoCorreo', 'jefeInmediatoTelefono', 'ciudad', 'funcionesRelevantes',
+] as const;
+const GRUPO_CAMPO: Readonly<Record<string, GrupoCampo>> = {
+  ...Object.fromEntries(CAMPOS_VACANTE.map((c) => [c, 'datos' as const])),
+  responsableArl: 'datos', modalidad: 'datos',
+  fechaInicio: 'fechas', fechaFin: 'fechas',
+  periodoAcademico: 'amplia', empresaRazonSocial: 'amplia', empresaNit: 'amplia', tutorId: 'amplia', horasRegistradas: 'amplia', nota: 'amplia',
+};
+/** Con la práctica terminada no se tocan: exigen retrocederla antes (reconcilian obligaciones y el acta). */
+const SOLO_CON_PRACTICA_ABIERTA: ReadonlySet<string> = new Set<string>([...CAMPOS_VACANTE, 'responsableArl', 'modalidad']);
+/** Datos personales: la auditoría registra QUE cambiaron, nunca el valor (CLAUDE.md: ningún dato personal en auditoría). */
+export const CAMPOS_PERSONALES_PRACTICA: ReadonlySet<string> = new Set(['jefeInmediatoNombre', 'jefeInmediatoCorreo', 'jefeInmediatoTelefono', 'salario']);
+
+function campoPermitido(grupo: GrupoCampo, actor: Actor): boolean {
+  if (grupo === 'fechas') return puedeCorregirFechasPractica(actor);
+  if (grupo === 'datos') return puedeModificarPractica(actor);
+  return puedeGobernarPracticaAmpliamente(actor);
+}
+
+/** Destinos que el PERFIL no puede pedir (independiente del estado de la práctica). `null` = el perfil puede. */
+export function destinoVetadoPorRol(actor: { rol: Rol }, destino: EstadoOperativo): string | null {
+  if (destino === 'inscrito' && !puedeGobernarPracticaAmpliamente(actor)) return 'Solo administración retrocede una práctica a «Inscrito».';
+  if (destino === 'anulado' && !puedeModificarPractica(actor)) return 'El docente facilitador no anula prácticas: lo hacen coordinación, analista o administración.';
+  return null;
+}
+
+/** Cambios para la auditoría: valor anterior y nuevo, salvo datos personales (solo el hecho). */
+export function cambiosParaAuditoria(cambios: Record<string, { de: unknown; a: unknown }>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(cambios).map(([campo, c]) => [campo, CAMPOS_PERSONALES_PRACTICA.has(campo) ? { datoPersonal: true } : c]));
+}
+
+function diaDesdeTexto(texto: string): Date {
+  const fecha = new Date(`${String(texto).slice(0, 10)}T00:00:00.000Z`);
+  if (Number.isNaN(fecha.getTime())) throw new BadRequestException('Fecha no válida (formato AAAA-MM-DD)');
+  return fecha;
+}
+const diaIso = (d: Date | null): string | null => (d ? d.toISOString().slice(0, 10) : null);
+const mismoDia = (a: Date | null, b: Date | null): boolean => diaIso(a) === diaIso(b);
 
 @Injectable()
 export class GestionarPracticaUseCase {
@@ -183,11 +235,11 @@ export class GestionarPracticaUseCase {
    */
   /**
    * Motor interno de la edición de la vacante (ya sin ruta propia: la modificación posterior va por
-   * `modificarPractica`, con justificación). G5: solo coordinación y analista.
+   * `modificarPractica`, con justificación). Coordinación, analista y administración (0.68.0).
    */
   async actualizarVacante(id: string, dto: ActualizarVacanteDto, actor: Actor): Promise<PracticaRespuestaDto> {
     if (!puedeModificarPractica(actor)) {
-      throw new ForbiddenException('Solo coordinación o analista de prácticas modifican la práctica registrada');
+      throw new ForbiddenException('Solo coordinación, analista o administración modifican la práctica registrada');
     }
     // Quién asume la ARL es un acuerdo que el acta de iniciación luego confirma o contradice: tras el registro solo
     // coordinación y administración lo cambian (el estudiante lo fija al registrar; cambiarlo después silenciaría una
@@ -235,7 +287,7 @@ export class GestionarPracticaUseCase {
    */
   async corregirDatosGobernantes(id: string, dto: CorregirDatosPracticaDto, actor: Actor): Promise<CorreccionDatosPracticaRespuestaDto> {
     if (!puedeModificarPractica(actor)) {
-      throw new ForbiddenException('Solo coordinación o analista de prácticas corrigen estos datos de la práctica');
+      throw new ForbiddenException('Solo coordinación, analista o administración corrigen estos datos de la práctica');
     }
     const justificacion = (dto.justificacion ?? '').trim();
     if (justificacion.length < JUSTIFICACION_MINIMA) {
@@ -274,61 +326,120 @@ export class GestionarPracticaUseCase {
   // ── G5 · Gobierno de la práctica ────────────────────────────────────────
 
   /**
-   * Modificación controlada de una práctica registrada: SOLO coordinación y analista (`puedeModificarPractica`;
-   * ni administración ni dirección). Lista cerrada de campos, justificación obligatoria, control optimista y UN
-   * evento de auditoría con `cambios: { campo: { de, a } }`. Sin cambios reales no guarda ni audita.
-   *  · Modalidad: debe estar ofertada en el periodo y, si la nueva lo exige, las fechas deben caer dentro de él.
-   *    Las obligaciones se reconcilian (cumplidas intactas; las que ya no aplican pasan a «no aplica»; las nuevas
-   *    se crean). Documentos y decisiones no se tocan. El responsable de la ARL NO se infiere: si no coincide con
-   *    la sugerencia de la nueva modalidad, queda como pendiente para revisar.
-   *  · Remuneración, responsable de la ARL o modalidad con un acta cargada: misma integración que la corrección
-   *    controlada (recalcula la comparación o deja constancia si ya estaba decidida).
-   * Fechas, periodo, empresa, estado, nota, horas y ARL verificada no se editan aquí.
+   * Modificación controlada de una práctica registrada, con permiso POR CAMPO (matriz en `rol.vo.ts`):
+   *  · docente facilitador (solo sus prácticas asignadas): fechas de inicio y fin;
+   *  · coordinación y analista: vacante/FUR, remuneración, responsable de la ARL, modalidad y fechas;
+   *  · administración: además periodo, empresa, docente asignado, horas y nota (edición amplia).
+   * Un campo enviado que el perfil no puede tocar se RECHAZA (403), nunca se ignora en silencio. Justificación
+   * obligatoria, control optimista y UN evento de auditoría con `cambios: { campo: { de, a } }`; los datos personales
+   * (jefe inmediato y salario) se registran como `{ datoPersonal: true }`, sin el valor. Sin cambios reales no guarda ni
+   * audita. Integridad (para TODOS, también administración):
+   *  · Periodo: debe existir, ofertar la modalidad y no duplicar el registro del estudiante (uno por periodo).
+   *  · Modalidad: ofertada en el periodo; las obligaciones se reconcilian (nada se borra); la ARL no se infiere.
+   *  · Fechas: inicio ≤ fin; dentro del periodo si la modalidad lo exige; con la práctica activa, la compuerta ARL se
+   *    vuelve a exigir. Las obligaciones abiertas que dependen de las fechas se reprograman.
+   *  · Empresa: razón social e identificación; se vincula a la empresa habilitada con ese NIT (regla del registro).
+   *  · Docente: existe, es docente facilitador activo, con escritura y la escuela de la práctica en su alcance.
+   *  · Nota: 0,0 a 5,0 con un decimal y coherente con el estado (Cerrado ⇒ aprobatoria; Reprobado ⇒ no aprobatoria).
+   * Con la práctica terminada solo administración edita, y no la modalidad ni la vacante (primero se retrocede).
    */
   async modificarPractica(id: string, dto: ModificarPracticaDto, actor: Actor, ahora: Date = new Date()): Promise<PracticaRespuestaDto> {
-    if (!puedeModificarPractica(actor)) {
-      throw new ForbiddenException('Solo coordinación o analista de prácticas modifican la práctica registrada');
+    if (!puedeCambiarEstadoPractica(actor)) {
+      throw new ForbiddenException('Su perfil no modifica prácticas');
     }
     const justificacion = (dto.justificacion ?? '').trim();
     if (justificacion.length < JUSTIFICACION_MINIMA) {
       throw new BadRequestException(`La modificación exige una justificación (al menos ${JUSTIFICACION_MINIMA} caracteres)`);
     }
+    // 1) Permiso por campo, antes de consultar nada.
+    const pedido = dto as unknown as Record<string, unknown>;
+    const negados = Object.keys(GRUPO_CAMPO).filter((c) => pedido[c] !== undefined && !campoPermitido(GRUPO_CAMPO[c], actor));
+    if (negados.length > 0) {
+      throw new ForbiddenException(`Su perfil no modifica: ${negados.map((c) => ETIQUETA_CAMPO[c] ?? c).join(', ')}`);
+    }
     const practica = await this.exigirVisible(id, actor);
+    this.exigirDocenteAsignado(practica, actor);
     this.exigirVersion(practica, dto.actualizadaEn);
-    if (practica.esTerminal) throw new BadRequestException('La práctica ya cerró: sus datos no se modifican');
     const antes = practica.instantanea();
+    const previo = antes as unknown as Record<string, unknown>;
 
-    const CAMPOS = [
-      'area', 'cargo', 'tipoRemuneracion', 'salario', 'horario', 'jefeInmediatoNombre', 'jefeInmediatoCargo',
-      'jefeInmediatoCorreo', 'jefeInmediatoTelefono', 'ciudad', 'funcionesRelevantes',
-    ] as const;
-    const vacante: Record<string, unknown> = {};
+    // 2) Cambios reales.
     const cambios: Record<string, { de: unknown; a: unknown }> = {};
-    for (const campo of CAMPOS) {
-      const nuevo = (dto as unknown as Record<string, unknown>)[campo];
+    const vacante: Record<string, unknown> = {};
+    for (const campo of CAMPOS_VACANTE) {
+      const nuevo = pedido[campo];
       if (nuevo === undefined) continue;
       const valor = typeof nuevo === 'string' ? nuevo.trim() : nuevo;
-      if (valor !== (antes as unknown as Record<string, unknown>)[campo]) { vacante[campo] = valor; cambios[campo] = { de: (antes as unknown as Record<string, unknown>)[campo], a: valor }; }
+      if (valor !== previo[campo]) { vacante[campo] = valor; cambios[campo] = { de: previo[campo], a: valor }; }
     }
     if (vacante.tipoRemuneracion === 'no_remunerada' && antes.salario !== null) { vacante.salario = null; cambios.salario = { de: antes.salario, a: null }; }
     if (dto.responsableArl !== undefined && dto.responsableArl !== antes.responsableArlPractica) cambios.responsableArl = { de: antes.responsableArlPractica, a: dto.responsableArl };
     const cambiaModalidad = dto.modalidad !== undefined && dto.modalidad !== antes.modalidad;
     if (cambiaModalidad) cambios.modalidad = { de: antes.modalidad, a: dto.modalidad };
+
+    const nuevoInicio = dto.fechaInicio !== undefined ? diaDesdeTexto(dto.fechaInicio) : antes.fechaInicio;
+    const nuevoFin = dto.fechaFin !== undefined ? diaDesdeTexto(dto.fechaFin) : antes.fechaFin;
+    if (dto.fechaInicio !== undefined && !mismoDia(nuevoInicio, antes.fechaInicio)) cambios.fechaInicio = { de: diaIso(antes.fechaInicio), a: diaIso(nuevoInicio) };
+    if (dto.fechaFin !== undefined && !mismoDia(nuevoFin, antes.fechaFin)) cambios.fechaFin = { de: diaIso(antes.fechaFin), a: diaIso(nuevoFin) };
+    const cambiaFechas = Boolean(cambios.fechaInicio || cambios.fechaFin);
+
+    const nuevoPeriodo = dto.periodoAcademico?.trim();
+    if (nuevoPeriodo !== undefined && nuevoPeriodo !== antes.periodoAcademico) cambios.periodoAcademico = { de: antes.periodoAcademico, a: nuevoPeriodo };
+    const razonSocial = dto.empresaRazonSocial !== undefined ? dto.empresaRazonSocial.trim() : antes.empresaRazonSocial;
+    const nit = dto.empresaNit !== undefined ? dto.empresaNit.trim() : antes.empresaNit;
+    if (razonSocial !== antes.empresaRazonSocial) cambios.empresaRazonSocial = { de: antes.empresaRazonSocial, a: razonSocial };
+    if (nit !== antes.empresaNit) cambios.empresaNit = { de: antes.empresaNit, a: nit };
+    const cambiaEmpresa = Boolean(cambios.empresaRazonSocial || cambios.empresaNit);
+    if (dto.tutorId !== undefined && dto.tutorId !== antes.tutorId) cambios.tutorId = { de: antes.tutorId, a: dto.tutorId };
+    if (dto.horasRegistradas !== undefined && dto.horasRegistradas !== antes.horasRegistradas) cambios.horasRegistradas = { de: antes.horasRegistradas, a: dto.horasRegistradas };
+    if (dto.nota !== undefined && dto.nota !== antes.nota) cambios.nota = { de: antes.nota, a: dto.nota };
     if (Object.keys(cambios).length === 0) return this.presentarDetalle(practica, actor);
 
-    if (cambiaModalidad) await this.exigirModalidadValida(practica, dto.modalidad as ModalidadPractica);
+    // 3) Práctica terminada: solo administración, y nunca la modalidad ni la vacante (primero se retrocede).
+    if (practica.esTerminal) {
+      if (!puedeGobernarPracticaAmpliamente(actor)) throw new BadRequestException('La práctica ya terminó: sus datos no se modifican');
+      const abiertos = Object.keys(cambios).filter((c) => SOLO_CON_PRACTICA_ABIERTA.has(c));
+      if (abiertos.length > 0) {
+        throw new BadRequestException(
+          `Con la práctica terminada no se modifican ${abiertos.map((c) => ETIQUETA_CAMPO[c] ?? c).join(', ')}: retrocédala antes a «Inscrito».`,
+        );
+      }
+    }
+
+    // 4) Aplicar con las reglas de dominio (cualquier regla rota ⇒ 400 y nada se guarda).
     try {
+      if (cambios.periodoAcademico) {
+        await this.exigirPeriodoDisponible(practica, nuevoPeriodo as string);
+        practica.cambiarPeriodo(nuevoPeriodo as string, ahora);
+      }
+      if (cambiaModalidad) practica.cambiarModalidad(dto.modalidad as ModalidadPractica, ahora);
+      if (cambiaFechas) {
+        if (!nuevoInicio || !nuevoFin) throw new FechasPracticaInvalidasError('las fechas de inicio y de finalización son obligatorias');
+        practica.corregirFechas(nuevoInicio, nuevoFin, ahora);
+      }
+      if (cambios.periodoAcademico || cambiaModalidad || cambiaFechas) await this.exigirModalidadValida(practica, practica.modalidad);
       if (Object.keys(vacante).length > 0) practica.actualizarVacante(vacante, ahora);
       if (cambios.responsableArl) practica.definirResponsableArl(dto.responsableArl as NonNullable<typeof dto.responsableArl>, ahora);
-      if (cambiaModalidad) practica.cambiarModalidad(dto.modalidad as ModalidadPractica, ahora);
+      if (cambiaEmpresa) {
+        practica.cambiarEmpresa({ razonSocial: razonSocial ?? '', nit: nit ?? '', empresaId: await this.empresaHabilitadaPorNit(nit) }, ahora);
+      }
+      if (cambios.tutorId) {
+        await this.exigirDocenteValido(practica, dto.tutorId as string);
+        practica.asignarTutor(dto.tutorId as string, ahora);
+      }
+      if (cambios.horasRegistradas) practica.registrarHoras(dto.horasRegistradas as number, ahora);
+      if (cambios.nota) practica.corregirNota(dto.nota as number, ahora);
     } catch (error) {
-      if (error instanceof CambioModalidadError || error instanceof Error) throw new BadRequestException(error.message);
+      if (error instanceof HttpException) throw error;
+      if (error instanceof CompuertaArlError) throw new BadRequestException(`No se pueden aplicar esas fechas: ${error.message}`);
+      if (error instanceof Error) throw new BadRequestException(error.message);
       throw error;
     }
     const guardada = await this.practicas.guardar(practica.instantanea());
 
-    let obligaciones: { noAplica: string[]; creadas: string[] } | undefined;
-    if (cambiaModalidad) obligaciones = await this.reconciliarObligaciones(guardada, ahora);
+    let obligaciones: { noAplica: string[]; creadas: string[]; reprogramadas?: string[] } | undefined;
+    if (cambiaModalidad || cambiaFechas) obligaciones = await this.reconciliarObligaciones(guardada, ahora);
+    if (cambiaFechas && obligaciones) obligaciones.reprogramadas = await this.reprogramarObligaciones(guardada, ahora);
     const pendientes = this.pendientesDe(guardada);
 
     let actaIniciacion: string | undefined;
@@ -341,7 +452,8 @@ export class GestionarPracticaUseCase {
     }
 
     await this.registrarAuditoria(actor, AccionAuditada.PRACTICA_MODIFICADA, id, {
-      cambios, ...(obligaciones ? { obligaciones } : {}), ...(pendientes.length ? { pendientes } : {}), ...(actaIniciacion ? { actaIniciacion } : {}),
+      cambios: cambiosParaAuditoria(cambios), ...(obligaciones ? { obligaciones } : {}), ...(pendientes.length ? { pendientes } : {}),
+      ...(actaIniciacion ? { actaIniciacion } : {}), ...(practica.esTerminal ? { practicaTerminada: true } : {}),
     }, justificacion);
     await this.anotar(guardada.id, actor, cambiaModalidad
       ? `${await this.nombreDe(actor)} cambió Modalidad: ${this.etiquetaModalidad(antes.modalidad)} → ${this.etiquetaModalidad(dto.modalidad as ModalidadPractica)}${Object.keys(cambios).length > 1 ? ` y ${Object.keys(cambios).length - 1} dato(s) más` : ''}. Motivo: ${justificacion}`
@@ -350,35 +462,52 @@ export class GestionarPracticaUseCase {
   }
 
   /**
-   * Cambio manual de estado OPERATIVO. Solo coordinación y analista. Nunca fuerza: usa la máquina de estados del
-   * dominio paso a paso (responsable de la ARL, compuerta ARL, obligaciones) y, para «Cerrado», el flujo de cierre
-   * (nota aprobatoria y condiciones). «Inscrito» no admite retroceso.
+   * Cambio manual de estado OPERATIVO, con motivo. Quién (matriz en `rol.vo.ts`):
+   *  · docente facilitador (sus prácticas): En práctica, Reprobado, Cerrado;
+   *  · coordinación y analista: además Anulado;
+   *  · administración: además el retroceso a «Inscrito» (desde En práctica, Reprobado o Cerrado) y el cierre
+   *    EXCEPCIONAL (sin el 100 % documental; exige práctica en curso y nota aprobatoria).
+   * Nunca fuerza la máquina de estados: compuerta ARL, responsable de la ARL y obligaciones aplican a todos.
    */
   async cambiarEstadoOperativo(id: string, dto: CambiarEstadoOperativoDto, actor: Actor, ahora: Date = new Date()): Promise<PracticaRespuestaDto> {
-    if (!puedeModificarPractica(actor)) {
-      throw new ForbiddenException('Solo coordinación o analista de prácticas cambian el estado de una práctica');
+    if (!puedeCambiarEstadoPractica(actor)) {
+      throw new ForbiddenException('Su perfil no cambia el estado de una práctica');
     }
     const justificacion = (dto.justificacion ?? '').trim();
     if (justificacion.length < JUSTIFICACION_MINIMA) {
       throw new BadRequestException(`El cambio de estado exige una justificación (al menos ${JUSTIFICACION_MINIMA} caracteres)`);
     }
     if (!ESTADOS_OPERATIVOS.includes(dto.destino)) throw new BadRequestException('Estado operativo desconocido');
+    const vetoRol = destinoVetadoPorRol(actor, dto.destino);
+    if (vetoRol) throw new ForbiddenException(vetoRol);
+    if (dto.cierreExcepcional && dto.destino !== 'cerrado') throw new BadRequestException('El cierre excepcional solo aplica al destino «Cerrado»');
+    if (dto.cierreExcepcional && !puedeGobernarPracticaAmpliamente(actor)) throw new ForbiddenException('El cierre excepcional es exclusivo de administración');
     const practica = await this.exigirVisible(id, actor);
+    this.exigirDocenteAsignado(practica, actor);
     this.exigirVersion(practica, dto.actualizadaEn);
     const deOperativo = practica.estadoOperativo;
     const deTecnico = practica.estado;
     if (deOperativo === dto.destino) throw new BadRequestException(`La práctica ya está en «${ETIQUETA_ESTADO_OPERATIVO[dto.destino]}»`);
 
+    let faltantesOmitidos: string[] | null = null;
     if (dto.destino === 'cerrado') {
-      const motivo = await this.motivoNoCierre(practica, actor);
-      if (motivo) throw new BadRequestException(motivo);
       if (!this.bitacoraUc) throw new BadRequestException('El cierre no está disponible en este momento');
-      await this.bitacoraUc.cerrar(id, actor, ahora);
+      if (dto.cierreExcepcional) {
+        if (practica.nota !== null && practica.aprobada === false) {
+          throw new BadRequestException('La calificación no es aprobatoria: el cierre la dejaría en «Reprobado».');
+        }
+        faltantesOmitidos = (await this.bitacoraUc.cerrarExcepcional(id, actor, justificacion, ahora)).faltantesOmitidos;
+      } else {
+        const motivo = await this.motivoNoCierre(practica, actor);
+        if (motivo) throw new BadRequestException(motivo);
+        await this.bitacoraUc.cerrar(id, actor, ahora);
+      }
     } else {
-      const motivo = await this.motivoBloqueo(practica, dto.destino);
+      const motivo = await this.motivoBloqueo(practica, dto.destino, actor);
       if (motivo) throw new BadRequestException(motivo);
       try {
-        practica.aplicarRuta(practica.rutaHaciaEstadoOperativo(dto.destino) as EstadoPractica[], ahora);
+        if (dto.destino === 'inscrito') practica.retrocederAInscrita(ahora);
+        else practica.aplicarRuta(practica.rutaHaciaEstadoOperativo(dto.destino) as EstadoPractica[], ahora);
       } catch (error) {
         throw new BadRequestException(this.mensajeDominio(error, dto.destino));
       }
@@ -386,9 +515,12 @@ export class GestionarPracticaUseCase {
     }
     const actual = (await this.practicas.buscarPorId(id)) as Practica;
     await this.registrarAuditoria(actor, AccionAuditada.ESTADO_OPERATIVO_CAMBIADO, id, {
-      de: deOperativo, a: dto.destino, tecnico: { de: deTecnico, a: actual.estado },
+      de: deOperativo, a: actual.estadoOperativo, tecnico: { de: deTecnico, a: actual.estado },
+      ...(dto.destino === 'inscrito' ? { retroceso: true } : {}),
+      ...(faltantesOmitidos ? { cierreExcepcional: true, faltantesOmitidos } : {}),
     }, justificacion);
-    await this.anotar(id, actor, `${await this.nombreDe(actor)} cambió el estado operativo: ${ETIQUETA_ESTADO_OPERATIVO[deOperativo]} → ${ETIQUETA_ESTADO_OPERATIVO[actual.estadoOperativo]}. Motivo: ${justificacion}`, ahora);
+    const etiqueta = faltantesOmitidos ? ' (cierre EXCEPCIONAL por administración)' : dto.destino === 'inscrito' ? ' (retroceso por administración)' : '';
+    await this.anotar(id, actor, `${await this.nombreDe(actor)} cambió el estado operativo: ${ETIQUETA_ESTADO_OPERATIVO[deOperativo]} → ${ETIQUETA_ESTADO_OPERATIVO[actual.estadoOperativo]}${etiqueta}. Motivo: ${justificacion}`, ahora);
     return this.presentarDetalle(actual, actor);
   }
 
@@ -402,6 +534,32 @@ export class GestionarPracticaUseCase {
     }
     respuesta.gobierno = await this.gobiernoDe(practica, actor);
     return respuesta;
+  }
+
+  /**
+   * Historial de la práctica: proyección de SOLO LECTURA de la auditoría inmutable (quién, rol, cuándo, campo,
+   * anterior, nuevo y motivo). Internos con alcance sobre la práctica; el docente, solo si es el asignado.
+   * Los datos personales aparecen como «modificado», sin valor. No hay operación de edición ni de borrado.
+   */
+  async historial(id: string, actor: Actor): Promise<EntradaHistorial[]> {
+    if (![Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR, Rol.DIRECTOR, Rol.TUTOR].includes(actor.rol)) {
+      throw new ForbiddenException('El historial de cambios es de uso interno');
+    }
+    const practica = await this.exigirVisible(id, actor);
+    if (actor.rol === Rol.TUTOR && practica.tutorId !== actor.id) {
+      throw new ForbiddenException('Solo el docente asignado consulta el historial de esta práctica');
+    }
+    const registros = await this.auditoria.listar({ entidad: 'practica', entidadId: id, limite: 1000 });
+    const nombres = new Map<string, string>();
+    for (const uid of usuariosCitados(registros)) {
+      const u = await this.usuarios.buscarPorId(uid).catch(() => null);
+      if (u) nombres.set(uid, u.nombre);
+    }
+    return proyectarHistorial(registros, {
+      usuario: (uid) => nombres.get(uid) ?? null,
+      modalidad: (m) => this.etiquetaModalidad(m as ModalidadPractica),
+      rol: (r) => ETIQUETA_ROL[r as Rol] ?? r,
+    });
   }
 
   /**
@@ -453,28 +611,47 @@ export class GestionarPracticaUseCase {
     return respuesta;
   }
 
-  /** Estado operativo para todos; destinos y pendientes solo para quien modifica (coordinación y analista). */
+  /** Estado operativo para todos; permisos, destinos y pendientes según el perfil (matriz en `rol.vo.ts`). */
   private async gobiernoDe(practica: Practica, actor: Actor): Promise<GobiernoPracticaDto> {
-    const puede = puedeModificarPractica(actor);
+    const asignado = actor.rol !== Rol.TUTOR || practica.tutorId === actor.id;
+    const permisos = {
+      estado: puedeCambiarEstadoPractica(actor) && asignado,
+      fechas: puedeCorregirFechasPractica(actor) && asignado,
+      datos: puedeModificarPractica(actor),
+      amplia: puedeGobernarPracticaAmpliamente(actor),
+    };
     const destinos: DestinoOperativoDto[] = [];
-    if (puede) {
+    if (permisos.estado) {
       for (const estado of ESTADOS_OPERATIVOS) {
-        if (estado === practica.estadoOperativo) continue;
-        const motivo = estado === 'cerrado' ? await this.motivoNoCierre(practica, actor) : await this.motivoBloqueo(practica, estado);
-        destinos.push({ estado, etiqueta: ETIQUETA_ESTADO_OPERATIVO[estado], disponible: motivo === null, motivo });
+        if (estado === practica.estadoOperativo || destinoVetadoPorRol(actor, estado)) continue;
+        const motivo = estado === 'cerrado' ? await this.motivoNoCierre(practica, actor) : await this.motivoBloqueo(practica, estado, actor);
+        const destino: DestinoOperativoDto = { estado, etiqueta: ETIQUETA_ESTADO_OPERATIVO[estado], disponible: motivo === null, motivo };
+        if (estado === 'cerrado' && motivo !== null && permisos.amplia) destino.cierreExcepcionalDisponible = await this.admiteCierreExcepcional(practica, actor);
+        destinos.push(destino);
       }
     }
+    const puede = permisos.estado || permisos.fechas || permisos.datos;
     return {
       estadoOperativo: practica.estadoOperativo, etiquetaEstadoOperativo: ETIQUETA_ESTADO_OPERATIVO[practica.estadoOperativo],
-      actualizadaEn: practica.instantanea().actualizadaEn.toISOString(), puedeModificar: puede, destinos,
-      pendientes: puede ? this.pendientesDe(practica) : [],
+      actualizadaEn: practica.instantanea().actualizadaEn.toISOString(), puedeModificar: puede, permisos, destinos,
+      pendientes: permisos.datos ? this.pendientesDe(practica) : [],
     };
   }
 
   /** ¿Por qué no se puede pasar a ese estado operativo? `null` = se puede. Ensaya la ruta sobre una copia. */
-  private async motivoBloqueo(practica: Practica, destino: EstadoOperativo): Promise<string | null> {
-    if (destino === 'inscrito') return 'No se retrocede a «Inscrito»: el avance del proceso se conserva. Si el registro tiene errores, anúlelo para habilitar uno nuevo.';
-    if (practica.esTerminal) return 'La práctica ya terminó: su estado no cambia.';
+  private async motivoBloqueo(practica: Practica, destino: EstadoOperativo, actor: Actor): Promise<string | null> {
+    const veto = destinoVetadoPorRol(actor, destino);
+    if (veto) return veto;
+    if (destino === 'inscrito') {
+      return ESTADOS_RETROCEDEN_A_INSCRITA.includes(practica.estado)
+        ? null
+        : 'Solo se retrocede a «Inscrito» desde «En práctica», «Reprobado» o «Cerrado».';
+    }
+    if (practica.esTerminal) {
+      return puedeGobernarPracticaAmpliamente(actor)
+        ? 'La práctica ya terminó: para corregir su estado, retrocédala primero a «Inscrito».'
+        : 'La práctica ya terminó: su estado no cambia.';
+    }
     const ruta = practica.rutaHaciaEstadoOperativo(destino);
     if (!ruta) return `No hay un paso permitido de «${ETIQUETA_ESTADO_OPERATIVO[practica.estadoOperativo]}» a «${ETIQUETA_ESTADO_OPERATIVO[destino]}».`;
     if (ruta.includes(EstadoPractica.ACTIVA)) {
@@ -489,7 +666,7 @@ export class GestionarPracticaUseCase {
     }
   }
 
-  /** «Cerrado» usa el flujo de cierre: condiciones (documentos, «Evalúa tu proceso», nota) y nota aprobatoria. */
+  /** «Cerrado» usa el flujo de cierre: documentos al 100 % y nota aprobatoria («Evalúa tu proceso» es opcional). */
   private async motivoNoCierre(practica: Practica, actor: Actor): Promise<string | null> {
     if (practica.esTerminal) return 'La práctica ya terminó: su estado no cambia.';
     if (![EstadoPractica.ACTIVA, EstadoPractica.FINALIZADA].includes(practica.estado)) return 'Solo una práctica «En práctica» se cierra.';
@@ -498,6 +675,67 @@ export class GestionarPracticaUseCase {
     if (!estado.puedeCerrar) return `No se puede cerrar todavía: ${estado.faltantes.join('; ')}.`;
     if (estado.aprobada !== true) return 'La calificación no es aprobatoria: el cierre la dejaría en «Reprobado».';
     return null;
+  }
+
+  /** Cierre excepcional posible: en curso, con nota aprobatoria y bloqueado SOLO por el requisito documental. */
+  private async admiteCierreExcepcional(practica: Practica, actor: Actor): Promise<boolean> {
+    if (!this.bitacoraUc || practica.esTerminal) return false;
+    if (![EstadoPractica.ACTIVA, EstadoPractica.FINALIZADA].includes(practica.estado)) return false;
+    const estado = await this.bitacoraUc.estadoCierre(practica.id, actor);
+    return !estado.documentosAprobados && estado.calificacion && estado.aprobada === true;
+  }
+
+  /** El docente facilitador solo gobierna las prácticas que tiene asignadas (verlas por escuela no basta). */
+  private exigirDocenteAsignado(practica: Practica, actor: Actor): void {
+    if (actor.rol === Rol.TUTOR && practica.tutorId !== actor.id) {
+      throw new ForbiddenException('El docente facilitador solo modifica las prácticas que tiene asignadas');
+    }
+  }
+
+  /** Cambio de periodo: que exista y que el estudiante no tenga otro registro (no anulado) en él. */
+  private async exigirPeriodoDisponible(practica: Practica, codigo: string): Promise<void> {
+    const periodo = this.periodos ? await this.periodos.buscarPorCodigo(codigo) : null;
+    if (!periodo) throw new BadRequestException(`El periodo ${codigo} no existe`);
+    const otras = (await this.practicas.listar({ estudianteId: practica.estudianteId, periodoAcademico: codigo }))
+      .filter((p) => p.id !== practica.id && p.estado !== EstadoPractica.ANULADA);
+    if (otras.length > 0) throw new ConflictException(`El estudiante ya tiene un registro de práctica en el periodo ${codigo}`);
+  }
+
+  /** Misma regla del registro FUR: se vincula solo una empresa HABILITADA con ese NIT; si no, queda como texto. */
+  private async empresaHabilitadaPorNit(nit: string | null): Promise<string | null> {
+    if (!nit) return null;
+    try {
+      const empresa = await this.empresas.buscarPorNit(Nit.crear(nit).numero);
+      return empresa?.habilitada ? empresa.id : null;
+    } catch {
+      return null; // identificación alfanumérica (empresa extranjera): se conserva como texto
+    }
+  }
+
+  /** Reglas de la asignación de docente (G6), compartidas por la asignación manual y la edición amplia. */
+  private async exigirDocenteValido(practica: Practica, tutorId: string): Promise<{ nombre: string }> {
+    const docente = await this.usuarios.buscarPorId(tutorId);
+    const d = docente?.instantanea();
+    if (!d || d.rol !== Rol.TUTOR) throw new BadRequestException('El usuario indicado no es un docente facilitador.');
+    if (!d.activo) throw new BadRequestException('El docente facilitador está inhabilitado: no recibe asignaciones.');
+    if (d.permiso !== 'escritura') throw new BadRequestException('El docente facilitador tiene permiso de solo consulta.');
+    if (!d.escuelas.includes(practica.escuelaId)) {
+      throw new BadRequestException('La escuela de la práctica no está en el alcance de ese docente facilitador.');
+    }
+    return { nombre: d.nombre };
+  }
+
+  /** Tras corregir fechas: reprograma las obligaciones abiertas que dependen de ellas (nada se borra). */
+  private async reprogramarObligaciones(practica: Practica, ahora: Date): Promise<string[]> {
+    const existentes = await this.obligaciones.listarPorPractica(practica.id);
+    const reprogramadas: string[] = [];
+    for (const { obligacion, fechaLimite } of this.obligacionesDominio.porReprogramar(practica, existentes, ahora)) {
+      if (obligacion.reprogramar(fechaLimite, 'Reprogramada tras corregir las fechas de la práctica', ahora)) {
+        await this.obligaciones.guardar(obligacion.instantanea());
+        reprogramadas.push(obligacion.tipo);
+      }
+    }
+    return reprogramadas;
   }
 
   private mensajeDominio(error: unknown, destino: EstadoOperativo): string {
@@ -618,19 +856,13 @@ export class GestionarPracticaUseCase {
    * vacío NO es institucional para el docente). Reemplazar un docente ya asignado exige justificación. Auditado.
    */
   async asignarTutor(id: string, tutorId: string, actor: Actor, justificacion?: string, ahora: Date = new Date()): Promise<PracticaRespuestaDto> {
-    if (!puedeModificarPractica(actor)) {
+    // Herramienta operativa de G6: coordinación y analista. Administración cambia el docente con la edición amplia.
+    if (!esCoordinacionOperativa(actor)) {
       throw new ForbiddenException('La asignación de docente facilitador la hacen coordinación y analista.');
     }
     const practica = await this.exigirVisible(id, actor);
     if (practica.esTerminal) throw new BadRequestException('La práctica está en un estado final: no se le asigna docente.');
-    const docente = await this.usuarios.buscarPorId(tutorId);
-    const d = docente?.instantanea();
-    if (!d || d.rol !== Rol.TUTOR) throw new BadRequestException('El usuario indicado no es un docente facilitador.');
-    if (!d.activo) throw new BadRequestException('El docente facilitador está inhabilitado: no recibe asignaciones.');
-    if (d.permiso !== 'escritura') throw new BadRequestException('El docente facilitador tiene permiso de solo consulta.');
-    if (!d.escuelas.includes(practica.escuelaId)) {
-      throw new BadRequestException('La escuela de la práctica no está en el alcance de ese docente facilitador.');
-    }
+    const d = await this.exigirDocenteValido(practica, tutorId);
     const anterior = practica.tutorId;
     if (anterior === tutorId) return this.obtener(id, actor);
     const motivo = (justificacion ?? '').trim();
@@ -731,8 +963,7 @@ export class GestionarPracticaUseCase {
         reenviosPorTipo,
         estadosDocumentos: documentos.map((d) => d.estado),
         obligaciones,
-        empresaRespondio: documentos.length > 0,
-        cierrePeriodo: datos.fechaFin,
+        finPractica: datos.fechaFin,
       },
       new Date(),
       {

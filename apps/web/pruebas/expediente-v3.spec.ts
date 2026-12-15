@@ -38,7 +38,7 @@ describe('Expediente V3 (capa A)', () => {
     assert.match(plantilla, /<sipra-carga-senal /);
   });
   it('pestañas con aria-selected', () => {
-    assert.equal((plantilla.match(/\[attr\.aria-selected\]=/g) ?? []).length, 3);
+    assert.equal((plantilla.match(/\[attr\.aria-selected\]=/g) ?? []).length, 4); // documentos, bitácora, datos e historial
   });
 });
 

@@ -19,7 +19,7 @@ import { ApiService } from '@core/services/api.service';
     h1 { margin: 0 0 16px; font-size: 1.25rem; }
     .estado { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; margin-bottom: 16px; }
     .estado i { width: 10px; height: 10px; border-radius: 50%; }
-    .estado.vigente i { background: var(--ok, #1f9d55); } .estado.reemplazada i { background: var(--aviso, #c58a00); } .estado.anulada i, .estado.no i { background: var(--peligro, #c0392b); }
+    .estado.vigente i { background: var(--ok, #1f9d55); } .estado.reemplazada i { background: var(--aviso, #c58a00); } .estado.anulada i, .estado.no i, .estado.no_vigente i { background: var(--peligro, #c0392b); }
     dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; font-size: 14px; }
     dt { color: var(--text-secondary, var(--texto-tenue)); } dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
     .nota { margin: 16px 0 0; font-size: 12px; color: var(--text-secondary, var(--texto-tenue)); }
@@ -43,6 +43,7 @@ import { ApiService } from '@core/services/api.service';
             <dt>Nivel</dt><dd>{{ r.nivel }}</dd>
             <dt>Modalidad</dt><dd>{{ r.modalidad }}</dd>
             <dt>Fecha de expedición</dt><dd>{{ r.fechaExpedicion }}</dd>
+            @if (r.validaHasta) { <dt>Válida hasta</dt><dd>{{ r.validaHasta }}</dd> }
           </dl>
           <p class="nota">Para más información escriba a practicas&#64;cun.edu.co.</p>
         } @else {
@@ -69,6 +70,8 @@ export class VerificarCartaComponent implements OnInit {
   }
 
   textoEstado(e: string): string {
-    return e === 'vigente' ? 'Carta válida · vigente' : e === 'reemplazada' ? 'Carta reemplazada por una más reciente' : 'Carta anulada';
+    return e === 'vigente' ? 'Carta válida · vigente'
+      : e === 'no_vigente' ? 'Carta auténtica · NO vigente (venció su fecha límite de validez)'
+        : e === 'reemplazada' ? 'Carta reemplazada por una más reciente' : 'Carta anulada';
   }
 }

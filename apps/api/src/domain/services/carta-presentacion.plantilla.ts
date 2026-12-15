@@ -81,6 +81,33 @@ export function fechaColombia(fecha: Date): { iso: string; texto: string } {
   return { iso, texto };
 }
 
+/** Un día calendario (las ventanas del periodo se guardan como días UTC): «martes 31 de marzo de 2026». */
+export function fechaCalendario(fecha: Date): { iso: string; texto: string } {
+  const iso = fecha.toISOString().slice(0, 10);
+  const texto = `${DIAS[fecha.getUTCDay()]} ${fecha.getUTCDate()} de ${MESES[fecha.getUTCMonth()]} de ${fecha.getUTCFullYear()}`;
+  return { iso, texto };
+}
+
+export type VigenciaCarta = 'vigente' | 'no_vigente';
+
+/**
+ * Vigencia por FECHA: la carta vale hasta la fecha límite de registro del periodo (inclusive, día de Colombia). Las
+ * cartas sin esa fecha en su snapshot (emitidas antes de este dato o con un periodo sin ventana de registro) no
+ * vencen por fecha. No reemplaza el estado administrativo (reemplazada/anulada): lo complementa.
+ */
+export function vigenciaPorFecha(snapshot: Pick<SnapshotCarta, 'validaHasta'> | null | undefined, ahora: Date): VigenciaCarta {
+  const hasta = snapshot?.validaHasta;
+  if (!hasta) return 'vigente';
+  return fechaColombia(ahora).iso > hasta ? 'no_vigente' : 'vigente';
+}
+
+/** Párrafo de validez: hasta la fecha límite de registro del periodo; sin esa fecha, se nombra el límite sin inventarla. */
+export function parrafoValidez(s: Pick<SnapshotCarta, 'periodoAcademico' | 'validaHastaTexto'>): string {
+  return s.validaHastaTexto
+    ? `Esta carta es válida hasta el ${s.validaHastaTexto}, fecha límite de registro de prácticas del periodo académico ${s.periodoAcademico}.`
+    : `Esta carta es válida hasta la fecha límite de registro de prácticas del periodo académico ${s.periodoAcademico}.`;
+}
+
 /** Datos con los que se emite la carta (se guardan tal cual: la carta nunca se recompone con datos posteriores). */
 export interface SnapshotCarta {
   referencia: string;
@@ -100,6 +127,9 @@ export interface SnapshotCarta {
   escuelaId: string | null;
   fechaExpedicion: string;
   fechaTexto: string;
+  /** Fecha límite de registro del periodo (AAAA-MM-DD): la carta vale hasta ese día. Ausente en cartas anteriores. */
+  validaHasta?: string | null;
+  validaHastaTexto?: string | null;
   firmante: { nombre: string; cargo: string; dependencia: string };
 }
 
@@ -132,6 +162,7 @@ export function redactarCarta(s: SnapshotCarta): DocumentoCarta {
         `del programa de ${s.programa.toUpperCase()}, correspondiente al nivel ${s.nivel}.`,
       'El (la) estudiante deberá soportar ante la empresa su afiliación al sistema de salud y contar con el seguro estudiantil de accidentes.',
       parrafoArl(s.responsableArl),
+      parrafoValidez(s),
       'En caso de que la empresa requiera los servicios del (de la) estudiante por un tiempo superior al inicialmente estipulado, ' +
         'deberá tramitar una solicitud formal de extensión ante la Coordinación de Prácticas para su respectiva validación.',
     ],

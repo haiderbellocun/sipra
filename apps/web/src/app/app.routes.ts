@@ -96,12 +96,6 @@ export const rutas: Routes = [
         loadComponent: () => import('./features/ayuda/ayuda.component').then((m) => m.AyudaComponent),
       },
       {
-        path: 'pqrs',
-        title: 'PQRS · SIPRA PRÁCTICAS',
-        canActivate: [rolGuard('estudiante', 'coordinador', 'analista', 'administrador', 'auxiliar')],
-        loadComponent: () => import('./features/pqrs/pqrs.component').then((m) => m.PqrsComponent),
-      },
-      {
         path: 'gestion/usuarios',
         title: 'Gestión de usuarios · SIPRA PRÁCTICAS',
         canActivate: [rolGuard('administrador', 'director')],
@@ -150,19 +144,6 @@ export const rutas: Routes = [
           import('./features/cumplimiento/cumplimiento.component').then(
             (m) => m.CumplimientoComponent,
           ),
-      },
-      {
-        path: 'empresas',
-        title: 'Empresas · SIPRA PRÁCTICAS',
-        canActivate: [rolGuard('administrador', 'coordinador', 'analista', 'extension', 'empresa')],
-        loadComponent: () =>
-          import('./features/empresas/empresas.component').then((m) => m.EmpresasComponent),
-      },
-      {
-        path: 'bolsa',
-        title: 'Bolsa de empleo · SIPRA PRÁCTICAS',
-        loadComponent: () =>
-          import('./features/bolsa/bolsa.component').then((m) => m.BolsaComponent),
       },
       {
         path: 'reportes',

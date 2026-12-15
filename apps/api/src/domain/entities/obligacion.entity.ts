@@ -144,6 +144,21 @@ export class Obligacion {
     return true;
   }
 
+  /**
+   * Reprogramación tras corregir las fechas de la práctica: solo una obligación ABIERTA (pendiente o vencida) cambia su
+   * fecha límite; su estado se recalcula con la nueva fecha. Las cumplidas y las «no aplica» se conservan tal cual.
+   * Devuelve si cambió algo.
+   */
+  reprogramar(fechaLimite: Date, observacion: string, ahora: Date = new Date()): boolean {
+    if (this.datos.estado !== EstadoObligacion.PENDIENTE && this.datos.estado !== EstadoObligacion.VENCIDA) return false;
+    if (this.datos.fechaLimite.getTime() === fechaLimite.getTime()) return false;
+    this.datos.fechaLimite = fechaLimite;
+    this.datos.estado = fechaLimite.getTime() < ahora.getTime() ? EstadoObligacion.VENCIDA : EstadoObligacion.PENDIENTE;
+    this.datos.observacion = observacion;
+    this.datos.actualizadaEn = ahora;
+    return true;
+  }
+
   /** Ejecutado por el proceso programado del motor de obligaciones. */
   evaluarVencimiento(ahora: Date = new Date()): boolean {
     if (this.datos.estado !== EstadoObligacion.PENDIENTE) return false;

@@ -1,9 +1,8 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { EsqueletoComponent } from '@shared/components/esqueleto.component';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { SesionService } from '@core/auth/sesion.service';
 import { ApiService } from '@core/services/api.service';
 import { AvisosService } from '@core/ui/avisos.service';
 import { CategoriaAyuda, PreguntaFrecuente } from '@core/models/modelos';
@@ -11,13 +10,13 @@ import { leerError } from '@shared/utils/errores';
 
 /**
  * Centro de ayuda: las 123 preguntas y respuestas de Desarrollo Profesional,
- * organizadas en las mismas dieciséis categorías del formulario de PQRS. Se
+ * organizadas en las mismas dieciséis categorías de atención de Desarrollo Profesional (las PQRS se radican en Camiticket). Se
  * abre desde cualquier pantalla con `?categoria=` para llegar al tema justo.
  */
 @Component({
   selector: 'sipra-ayuda',
   standalone: true,
-  imports: [EsqueletoComponent, FormsModule, RouterLink],
+  imports: [EsqueletoComponent, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     .cab { display:flex; gap:var(--sp-3); align-items:flex-start; flex-wrap:wrap; margin-bottom:var(--sp-4); } .cab > div { flex:1 1 32ch; } .cab p { margin:0; }
@@ -43,7 +42,7 @@ import { leerError } from '@shared/utils/errores';
       <div>
         <h1>Centro de ayuda</h1>
         <p class="pista">Preguntas y respuestas de Desarrollo Profesional sobre el proceso de prácticas. Si no encuentra su caso,
-          @if (puedeRadicar()) { <a routerLink="/pqrs" [queryParams]="{ categoria: categoria() || null }">radique una PQRS</a> } @else { escriba a desarrollo_profesional&#64;cun.edu.co }.</p>
+          radique su solicitud en Camiticket o escriba a desarrollo_profesional&#64;cun.edu.co.</p>
       </div>
     </div>
     <div class="buscar">
@@ -58,7 +57,7 @@ import { leerError } from '@shared/utils/errores';
       </nav>
       <section class="tarjeta">
         @if (cargando()) { <sipra-esqueleto tipo="filas" [cantidad]="6" /> }
-        @else if (resultados().length === 0) { <div class="vacio"><img src="assets/ilustraciones/sinresultados.svg" alt="" width="600" height="360" /><strong>Sin resultados</strong><span>Ninguna pregunta coincide. Pruebe con otra palabra o <a routerLink="/pqrs">radique su consulta</a>.</span><button type="button" class="boton compacto" (click)="texto.set(''); elegir('')">Limpiar la búsqueda</button></div> }
+        @else if (resultados().length === 0) { <div class="vacio"><img src="assets/ilustraciones/sinresultados.svg" alt="" width="600" height="360" /><strong>Sin resultados</strong><span>Ninguna pregunta coincide. Pruebe con otra palabra o radique su consulta en Camiticket.</span><button type="button" class="boton compacto" (click)="texto.set(''); elegir('')">Limpiar la búsqueda</button></div> }
         @else {
           <p class="pista" style="margin:0 0 var(--sp-2)">{{ resultados().length }} {{ resultados().length === 1 ? 'pregunta' : 'preguntas' }}@if (categoria()) { · {{ etiqueta(categoria()) }} }</p>
           @for (p of visibles(); track p.numero) {
@@ -79,7 +78,6 @@ export class AyudaComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly avisos = inject(AvisosService);
   private readonly ruta = inject(ActivatedRoute);
-  readonly sesion = inject(SesionService);
 
   readonly categorias = signal<CategoriaAyuda[]>([]);
   readonly todas = signal<PreguntaFrecuente[]>([]);
@@ -94,7 +92,6 @@ export class AyudaComponent implements OnInit {
   readonly visibles = computed(() => (this.categoria() || this.texto().trim() ? this.resultados() : this.resultados().slice(0, this.limite())));
   readonly total = computed(() => this.todas().length);
   readonly conteo = computed(() => this.todas().reduce<Record<string, number>>((acc, p) => ({ ...acc, [p.categoria]: (acc[p.categoria] ?? 0) + 1 }), {}));
-  readonly puedeRadicar = computed(() => this.sesion.rol() === 'estudiante');
   private temporizador: ReturnType<typeof setTimeout> | null = null;
 
   async ngOnInit(): Promise<void> {

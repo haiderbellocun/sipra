@@ -1,18 +1,21 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { DestinoOperativo, EstadoOperativo, ModalidadCatalogo, Practica } from '@core/models/modelos';
+import { DestinoOperativo, EstadoOperativo, ModalidadCatalogo, Periodo, Practica, UsuarioAdministrativo } from '@core/models/modelos';
 import { ApiService } from '@core/services/api.service';
 import { AvisosService } from '@core/ui/avisos.service';
 import { leerError } from '@shared/utils/errores';
 import {
-  FormularioPractica, JUSTIFICACION_MINIMA, cambiosFormulario, cuerpoModificacion, formularioDesdePractica, problemasEdicion,
+  FormularioPractica, GrupoCampo, JUSTIFICACION_MINIMA, cambiosFormulario, cuerpoModificacion, formularioDesdePractica, grupoEditable,
+  problemasEdicion,
 } from './gobierno-practica';
 
 /**
  * G5 · Gobierno de la práctica: «Editar práctica» (panel lateral) y «Cambiar estado» (diálogo).
- * Solo se muestra cuando el servidor proyecta `gobierno.puedeModificar` (coordinación y analista).
- * El servidor vuelve a autorizar, valida, audita y aplica las invariantes (ARL, cierre); aquí no hay atajos.
+ * Se muestra según `gobierno.permisos`, que proyecta el servidor: el docente asignado corrige fechas y estado;
+ * coordinación y analista, además, los datos de la vacante; administración, además, la edición amplia (periodo,
+ * empresa, docente, horas, nota), el retroceso a «Inscrito» y el cierre excepcional.
+ * El servidor vuelve a autorizar por campo, valida, audita y aplica las invariantes (ARL, cierre); aquí no hay atajos.
  */
 @Component({
   selector: 'sipra-practica-gobierno',
@@ -57,6 +60,9 @@ import {
     .opcion input { margin-top:3px; } .opcion small { grid-column:2; color:var(--texto-tenue); font-size:var(--fs-xs); }
     .opcion.no { cursor:not-allowed; } .opcion.no span { color:var(--texto-tenue); }
     .botones { display:flex; gap:var(--sp-2); justify-content:flex-end; }
+    .excepcional { display:grid; gap:var(--sp-2); border:1px solid var(--advertencia, var(--borde)); border-radius:var(--r-sm); padding:var(--sp-3); font-size:var(--fs-sm); }
+    .excepcional label { display:flex; gap:var(--sp-2); align-items:flex-start; cursor:pointer; }
+    .excepcional input { margin-top:3px; }
     @media (max-width: 560px) { .rej2 { grid-template-columns:1fr; } }
   `],
   template: `
@@ -67,12 +73,19 @@ import {
       }
       @if (g.puedeModificar) {
         <div class="acciones-g">
-          <button #botonEditar type="button" class="boton" [disabled]="terminal()" (click)="abrirEditor(botonEditar)">Editar práctica</button>
-          <button #botonEstado type="button" class="boton" [disabled]="destinosDisponibles() === 0" (click)="abrirEstado(botonEstado)">Cambiar estado</button>
+          <button #botonEditar type="button" class="boton" [disabled]="!puedeEditar()" (click)="abrirEditor(botonEditar)">Editar práctica</button>
+          @if (g.permisos?.estado) {
+            <button #botonEstado type="button" class="boton" [disabled]="destinosDisponibles() === 0" (click)="abrirEstado(botonEstado)">Cambiar estado</button>
+          }
         </div>
-        @if (terminal()) { <p class="pista" style="margin-top:var(--sp-2)">La práctica está en un estado final: sus datos ya no se modifican.</p> }
+        @if (terminal()) {
+          <p class="pista" style="margin-top:var(--sp-2)">
+            @if (g.permisos?.amplia) { La práctica está en un estado final: puede corregir fechas, periodo, empresa, docente, horas y nota; para cambiar la vacante o la modalidad, retrocédala antes a «Inscrito». }
+            @else { La práctica está en un estado final: sus datos solo los corrige administración. }
+          </p>
+        }
       } @else {
-        <p class="pista" style="margin-top:var(--sp-2)">Los cambios de datos y de estado de la práctica los hacen coordinación y analista, con justificación.</p>
+        <p class="pista" style="margin-top:var(--sp-2)">Los cambios de la práctica los hacen el docente asignado (fechas y estado), coordinación, analista y administración, siempre con justificación.</p>
       }
 
       @if (g.puedeModificar) {
@@ -84,6 +97,52 @@ import {
             <button type="button" class="x" aria-label="Cerrar" (click)="cerrarEditor()"><svg aria-hidden="true"><use href="#sipra-cerrar" /></svg></button>
           </header>
           <div class="cuerpo">
+            @if (editable('fechas')) {
+            <fieldset>
+              <legend>Fechas</legend>
+              <div class="rej2">
+                <div class="campo"><label for="g-fi">Inicio</label>
+                  <input #primerFecha id="g-fi" name="fechaInicio" type="date" [ngModel]="f().fechaInicio" (ngModelChange)="poner('fechaInicio', $event ?? '')" /></div>
+                <div class="campo"><label for="g-ff">Finalización</label>
+                  <input id="g-ff" name="fechaFin" type="date" [ngModel]="f().fechaFin" (ngModelChange)="poner('fechaFin', $event ?? '')"
+                         [attr.aria-invalid]="problemas().fechaFin ? 'true' : null" [attr.aria-describedby]="problemas().fechaFin ? 'g-ff-e' : 'g-f-a'" />
+                  @if (problemas().fechaFin) { <span class="error" id="g-ff-e">{{ problemas().fechaFin }}</span> }</div>
+              </div>
+              <span class="pista" id="g-f-a">Las obligaciones abiertas que dependen de las fechas (ARL, reporte de plaza, certificación) se reprograman solas.
+                Si la práctica está en curso, el inicio debe seguir siendo posterior a la afiliación ARL.</span>
+            </fieldset>
+            }
+
+            @if (editable('amplia')) {
+            <fieldset>
+              <legend>Administración</legend>
+              <div class="rej2">
+                <div class="campo"><label for="g-per">Periodo</label>
+                  <select id="g-per" name="periodoAcademico" [ngModel]="f().periodoAcademico" (ngModelChange)="poner('periodoAcademico', $event)">
+                    @for (c of periodosOpciones(); track c) { <option [value]="c">{{ c }}</option> }
+                  </select></div>
+                <div class="campo"><label for="g-doc">Docente facilitador</label>
+                  <select id="g-doc" name="tutorId" [ngModel]="f().tutorId" (ngModelChange)="poner('tutorId', $event)">
+                    @if (!f().tutorId) { <option value="">Sin asignar</option> }
+                    @for (d of docentesOpciones(); track d.id) { <option [value]="d.id">{{ d.nombre }}</option> }
+                  </select></div>
+                <div class="campo"><label for="g-emp">Empresa (razón social)</label><input id="g-emp" name="empresaRazonSocial" [ngModel]="f().empresaRazonSocial" (ngModelChange)="poner('empresaRazonSocial', $event)" /></div>
+                <div class="campo"><label for="g-nit">NIT de la empresa</label><input id="g-nit" name="empresaNit" [ngModel]="f().empresaNit" (ngModelChange)="poner('empresaNit', $event)" aria-describedby="g-nit-a" />
+                  <span class="pista" id="g-nit-a">Si coincide con una empresa habilitada, queda vinculada a ella.</span></div>
+                <div class="campo"><label for="g-horas">Horas</label>
+                  <input id="g-horas" name="horasRegistradas" type="number" min="0" step="1" inputmode="numeric" [ngModel]="f().horasRegistradas" (ngModelChange)="ponerNumero('horasRegistradas', $event)"
+                         [attr.aria-invalid]="problemas().horasRegistradas ? 'true' : null" [attr.aria-describedby]="problemas().horasRegistradas ? 'g-horas-e' : null" />
+                  @if (problemas().horasRegistradas) { <span class="error" id="g-horas-e">{{ problemas().horasRegistradas }}</span> }</div>
+                <div class="campo"><label for="g-nota">Nota</label>
+                  <input id="g-nota" name="nota" type="number" min="0" max="5" step="0.1" inputmode="decimal" [ngModel]="f().nota" (ngModelChange)="ponerNumero('nota', $event)"
+                         [attr.aria-invalid]="problemas().nota ? 'true' : null" [attr.aria-describedby]="problemas().nota ? 'g-nota-e' : 'g-nota-a'" />
+                  <span class="pista" id="g-nota-a">Debe ser coherente con el estado: «Cerrado» exige 3,0 o más; «Reprobado», menos de 3,0.</span>
+                  @if (problemas().nota) { <span class="error" id="g-nota-e">{{ problemas().nota }}</span> }</div>
+              </div>
+            </fieldset>
+            }
+
+            @if (editable('datos')) {
             <fieldset>
               <legend>Práctica</legend>
               <div class="campo"><label for="g-mod">Modalidad</label>
@@ -96,7 +155,7 @@ import {
                 <div class="aviso" role="status">Cambio de modalidad: los documentos y su historial se conservan; las obligaciones que dejen de aplicar quedan como «no aplica».
                   El responsable de la ARL <strong>no cambia solo</strong>@if (sugeridoArl()) {<span>; para esta modalidad normalmente lo asume {{ sugeridoArl() }}</span>}.</div>
               }
-              <p class="fijos">Fechas, periodo y empresa no se editan aquí.</p>
+              @if (!g.permisos?.amplia) { <p class="fijos">Periodo, empresa, docente, horas y nota los corrige administración.</p> }
             </fieldset>
 
             <fieldset>
@@ -134,6 +193,7 @@ import {
                 </select>
                 <span class="pista" id="g-arl-a">Solo cambia si lo eliges aquí; SIPRA nunca lo deduce de la modalidad.</span></div>
             </fieldset>
+            }
 
             <fieldset>
               <legend>Justificación</legend>
@@ -165,13 +225,26 @@ import {
           <fieldset class="destinos">
             <legend>Nuevo estado</legend>
             @for (d of destinosVisibles(); track d.estado) {
-              <label class="opcion" [class.no]="!d.disponible">
-                <input type="radio" name="destino" [value]="d.estado" [disabled]="!d.disponible" [checked]="destino() === d.estado" (change)="destino.set(d.estado)" />
+              <label class="opcion" [class.no]="!seleccionable(d)">
+                <input type="radio" name="destino" [value]="d.estado" [disabled]="!seleccionable(d)" [checked]="destino() === d.estado" (change)="elegirDestino(d.estado)" />
                 <span>{{ d.etiqueta }}</span>
                 @if (d.motivo) { <small>{{ d.motivo }}</small> }
               </label>
             }
           </fieldset>
+          @if (requiereExcepcion()) {
+            <div class="excepcional" role="group" aria-labelledby="es-exc-t">
+              <strong id="es-exc-t">Cierre excepcional</strong>
+              <span>La práctica no cumple el requisito documental completo. Administración puede cerrarla igualmente: quedará registrada
+                como <strong>cierre excepcional</strong>, con lo que faltaba y su motivo, en la auditoría y en la bitácora.</span>
+              <label><input type="checkbox" name="excepcional" [checked]="excepcional()" (change)="excepcional.set($any($event.target).checked)" />
+                <span>Confirmo el cierre excepcional sin el 100 % del proceso.</span></label>
+            </div>
+          }
+          @if (destino() === 'inscrito') {
+            <p class="aviso" role="status" style="margin:0">Retroceso a «Inscrito»: la práctica vuelve a estar abierta (se conserva la nota y el historial).
+              Queda registrado como retroceso por administración.</p>
+          }
           <div class="campo"><label for="es-just">Justificación</label>
             <textarea #justEstado id="es-just" name="justEstado" rows="3" maxlength="1000" [ngModel]="justificacionEstado()" (ngModelChange)="justificacionEstado.set($event)" aria-describedby="es-just-a"></textarea>
             <span class="pista" id="es-just-a">Obligatoria (mínimo {{ minimo }} caracteres). Queda en la auditoría y en la bitácora.</span></div>
@@ -196,16 +269,21 @@ export class PracticaGobiernoComponent {
   private readonly editor = viewChild<ElementRef<HTMLDialogElement>>('editor');
   private readonly dialogoEstado = viewChild<ElementRef<HTMLDialogElement>>('estado');
   private readonly primerCampo = viewChild<ElementRef<HTMLSelectElement>>('primerCampo');
+  private readonly primerFecha = viewChild<ElementRef<HTMLInputElement>>('primerFecha');
   private readonly justEstado = viewChild<ElementRef<HTMLTextAreaElement>>('justEstado');
   private origenFoco: HTMLElement | null = null;
 
   readonly minimo = JUSTIFICACION_MINIMA;
   readonly guardando = signal(false);
   readonly modalidades = signal<ModalidadCatalogo[]>([]);
+  readonly periodos = signal<Periodo[]>([]);
+  readonly docentes = signal<UsuarioAdministrativo[]>([]);
+  readonly excepcional = signal(false);
   readonly original = signal<FormularioPractica | null>(null);
   readonly f = signal<FormularioPractica>({
     modalidad: '', area: '', cargo: '', tipoRemuneracion: '', salario: '', responsableArl: '', horario: '', ciudad: '',
     jefeInmediatoNombre: '', jefeInmediatoCargo: '', jefeInmediatoCorreo: '', jefeInmediatoTelefono: '', funcionesRelevantes: '',
+    fechaInicio: '', fechaFin: '', periodoAcademico: '', empresaRazonSocial: '', empresaNit: '', tutorId: '', horasRegistradas: '', nota: '',
   });
   readonly justificacion = signal('');
   readonly intento = signal(false);
@@ -217,9 +295,26 @@ export class PracticaGobiernoComponent {
     const g = this.practica().gobierno;
     return g ? g.destinos.filter((d) => d.estado !== g.estadoOperativo) : [];
   });
-  /** Anulado y Reprobado son finales: botón de peligro (sin mezclarlo con el primario). */
-  readonly destructivo = computed(() => this.destino() === 'anulado' || this.destino() === 'reprobado');
-  readonly destinosDisponibles = computed(() => this.destinosVisibles().filter((d) => d.disponible).length);
+  /** Anulado y Reprobado son finales, y el retroceso deshace un cierre: botón de peligro (sin mezclarlo con el primario). */
+  readonly destructivo = computed(() => ['anulado', 'reprobado', 'inscrito'].includes(this.destino() ?? '') || this.requiereExcepcion());
+  readonly destinosDisponibles = computed(() => this.destinosVisibles().filter((d) => this.seleccionable(d)).length);
+  /** El destino elegido solo es posible como cierre excepcional (administración). */
+  readonly requiereExcepcion = computed(() => {
+    const d = this.destinosVisibles().find((x) => x.estado === this.destino());
+    return !!d && !d.disponible && !!d.cierreExcepcionalDisponible;
+  });
+  /** Algún grupo de campos es editable en el estado actual. */
+  readonly puedeEditar = computed(() => (['fechas', 'datos', 'amplia'] as GrupoCampo[]).some((gr) => this.editable(gr)));
+  readonly periodosOpciones = computed(() => {
+    const codigos = this.periodos().map((p) => p.codigo);
+    const actual = this.practica().periodoAcademico;
+    return codigos.includes(actual) ? codigos : [actual, ...codigos];
+  });
+  readonly docentesOpciones = computed(() => {
+    const lista = this.docentes().map((d) => ({ id: d.id, nombre: d.nombre }));
+    const p = this.practica();
+    return !p.tutorId || lista.some((d) => d.id === p.tutorId) ? lista : [{ id: p.tutorId, nombre: p.tutorNombre ?? 'Docente actual' }, ...lista];
+  });
   readonly modalidadesOpciones = computed(() => {
     const lista = this.modalidades();
     const actual = this.practica().modalidad;
@@ -239,8 +334,20 @@ export class PracticaGobiernoComponent {
   readonly puedeGuardar = computed(() => this.cambios().length > 0 && Object.keys(this.problemas()).length === 0);
   readonly puedeConfirmarEstado = computed(() => {
     const d = this.destinosVisibles().find((x) => x.estado === this.destino());
-    return !!d?.disponible && this.justificacionEstado().trim().length >= JUSTIFICACION_MINIMA;
+    const posible = !!d?.disponible || (this.requiereExcepcion() && this.excepcional());
+    return posible && this.justificacionEstado().trim().length >= JUSTIFICACION_MINIMA;
   });
+
+  /** Los `<input type="number">` entregan número o null; el formulario guarda texto. */
+  ponerNumero(clave: 'horasRegistradas' | 'nota', valor: number | string | null): void {
+    this.poner(clave, valor === null || valor === undefined ? '' : String(valor));
+  }
+
+  editable(grupo: GrupoCampo): boolean {
+    return grupoEditable(grupo, this.practica().gobierno?.permisos, this.terminal());
+  }
+  seleccionable(d: DestinoOperativo): boolean { return d.disponible || !!d.cierreExcepcionalDisponible; }
+  elegirDestino(estado: EstadoOperativo): void { this.destino.set(estado); this.excepcional.set(false); }
 
   poner<K extends keyof FormularioPractica>(clave: K, valor: FormularioPractica[K]): void {
     this.f.update((f) => ({ ...f, [clave]: valor ?? '' }));
@@ -252,16 +359,24 @@ export class PracticaGobiernoComponent {
     this.original.set(base); this.f.set({ ...base }); this.justificacion.set(''); this.intento.set(false);
     const el = this.editor()?.nativeElement;
     if (el && !el.open) el.showModal();
-    setTimeout(() => this.primerCampo()?.nativeElement.focus(), 0);
-    if (this.modalidades().length === 0) {
-      this.modalidades.set(await firstValueFrom(this.api.catalogoModalidades()).catch(() => [] as ModalidadCatalogo[]));
+    setTimeout(() => (this.primerFecha() ?? this.primerCampo())?.nativeElement.focus(), 0);
+    const tareas: Promise<void>[] = [];
+    if (this.editable('datos') && this.modalidades().length === 0) {
+      tareas.push(firstValueFrom(this.api.catalogoModalidades()).catch(() => [] as ModalidadCatalogo[]).then((m) => this.modalidades.set(m)));
     }
+    if (this.editable('amplia') && this.periodos().length === 0) {
+      tareas.push(firstValueFrom(this.api.listarPeriodos()).catch(() => [] as Periodo[]).then((p) => this.periodos.set(p)));
+      tareas.push(firstValueFrom(this.api.listarUsuarios({ perfil: 'tutor', estado: 'activo' })).catch(() => [] as UsuarioAdministrativo[])
+        .then((d) => this.docentes.set(d)));
+    }
+    await Promise.all(tareas);
   }
   cerrarEditor(): void { const el = this.editor()?.nativeElement; if (el?.open) el.close(); }
 
   abrirEstado(origen: HTMLElement): void {
     this.origenFoco = origen;
     this.destino.set(this.destinosVisibles().find((d) => d.disponible)?.estado ?? null);
+    this.excepcional.set(false);
     this.justificacionEstado.set('');
     const el = this.dialogoEstado()?.nativeElement;
     if (el && !el.open) el.showModal();
@@ -289,9 +404,11 @@ export class PracticaGobiernoComponent {
   async confirmarEstado(): Promise<void> {
     const destino = this.destino();
     if (!destino || !this.puedeConfirmarEstado()) return;
+    const cierreExcepcional = this.requiereExcepcion() && this.excepcional();
     await this.ejecutar(async () => {
       await firstValueFrom(this.api.cambiarEstadoOperativo(this.practica().id, {
         destino, justificacion: this.justificacionEstado().trim(), actualizadaEn: this.practica().gobierno?.actualizadaEn,
+        ...(cierreExcepcional ? { cierreExcepcional: true } : {}),
       }));
       this.cerrarEstado();
       return 'Estado actualizado. El cambio quedó en la auditoría y en la bitácora.';
@@ -314,6 +431,8 @@ export class PracticaGobiernoComponent {
     if (clave === 'tipoRemuneracion') return valor === 'remunerada' ? 'Remunerada' : 'No remunerada';
     if (clave === 'responsableArl') return valor === 'cun' ? 'CUN' : 'Empresa';
     if (clave === 'funcionesRelevantes' && valor.length > 60) return valor.slice(0, 57) + '…';
+    if (clave === 'tutorId') return this.docentesOpciones().find((d) => d.id === valor)?.nombre ?? valor;
+    if (clave === 'nota') return valor.replace('.', ',');
     return valor;
   }
 }

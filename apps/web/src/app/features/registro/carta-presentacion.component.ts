@@ -9,7 +9,7 @@ import { ApiService } from '@core/services/api.service';
 import { AvisosService } from '@core/ui/avisos.service';
 import { leerError } from '@shared/utils/errores';
 import {
-  OpcionCarta, TEXTO_CONFIRMACION, etiquetaArl, etiquetaEstado, nombreArchivo, puedeEmitirCarta, rutaVerificacion, solicitudDesde,
+  OpcionCarta, TEXTO_CONFIRMACION, estadoVisible, etiquetaArl, nombreArchivo, puedeEmitirCarta, rutaVerificacion, solicitudDesde,
 } from './carta-presentacion.util';
 
 /**
@@ -49,7 +49,7 @@ import {
     .ref { font-family: var(--fuente-mono, monospace); font-weight: 600; }
     .estado { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); }
     .estado i { width: 7px; height: 7px; border-radius: 50%; background: var(--texto-tenue); }
-    .estado.vigente i { background: var(--ok); } .estado.anulada i { background: var(--peligro); }
+    .estado.vigente i { background: var(--ok); } .estado.anulada i { background: var(--peligro); } .estado.no_vigente i { background: var(--aviso); }
     dialog.confirmar { width: min(480px, calc(100vw - 32px)); box-sizing: border-box; border: 1px solid var(--borde); border-radius: var(--r-md); padding: var(--sp-5); background: var(--superficie); color: var(--texto); }
     dialog.confirmar::backdrop { background: rgb(0 0 0 / .45); }
     .confirmar h2 { margin: 0 0 var(--sp-2); font-size: var(--fs-lg); } .confirmar p { margin: 0; color: var(--texto-tenue); font-size: var(--fs-sm); }
@@ -65,7 +65,7 @@ import {
         <div class="campo"><label for="c-periodo">Periodo académico</label>
           <select id="c-periodo" [ngModel]="periodo()" (ngModelChange)="periodo.set($event); vista.set(null)">
             @for (p of periodos(); track p.codigo) {
-              <option [value]="p.codigo">{{ p.codigo }} · {{ p.nombre }}{{ p.abiertas.carta_presentacion ? '' : ' (ventana cerrada)' }}</option>
+              <option [value]="p.codigo">{{ p.codigo }} · {{ p.nombre }}</option>
             }
           </select></div>
         <div><button type="button" class="boton" [class.cargando]="cargando()" [disabled]="cargando() || !periodo() || (!esEstudiante() && !documento().trim())" (click)="previsualizar()">
@@ -153,7 +153,8 @@ import {
                 · {{ c.modalidadEtiqueta ?? (c.modalidadCarta === 'abierta' ? 'Genérica' : 'Con empresa') }}</div>
               <div class="pista">@if (!esEstudiante()) { {{ c.estudianteNombre }} · } {{ c.destinatario }}</div>
             </div>
-            <span class="estado" [class]="c.estado"><i aria-hidden="true"></i>{{ estado(c.estado) }}</span>
+            @let ev = estadoDe(c);
+            <span class="estado" [class]="ev.clase" [attr.title]="c.validaHasta ? 'Válida hasta el ' + c.validaHasta : null"><i aria-hidden="true"></i>{{ ev.texto }}</span>
             <button type="button" class="boton compacto" (click)="descargar(c)" [attr.aria-label]="'Descargar PDF de la carta ' + (c.referencia ?? '')">PDF</button>
           </div>
         }
@@ -193,12 +194,12 @@ export class CartaPresentacionComponent implements OnInit {
 
   async ngOnInit(): Promise<void> {
     const ps = this.periodos();
-    this.periodo.set((ps.find((p) => p.abiertas.carta_presentacion) ?? ps.find((p) => p.vigente) ?? ps[0])?.codigo ?? '');
+    this.periodo.set((ps.find((p) => p.vigente) ?? ps[0])?.codigo ?? ''); // La expedición no depende de ventana.
     await this.cargarCartas();
   }
 
   arl = etiquetaArl;
-  estado = etiquetaEstado;
+  estadoDe = estadoVisible;
   verificar = rutaVerificacion;
   esOpcion(practicaId: string, destinatario: 'generica' | 'empresa'): boolean {
     const o = this.opcion(); return o.practicaId === practicaId && o.destinatario === destinatario;

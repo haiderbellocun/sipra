@@ -7,10 +7,8 @@ export interface ContextoSenal {
   reenviosPorTipo: Record<string, number>;
   estadosDocumentos: EstadoDocumento[];
   obligaciones: Obligacion[];
-  /** Última respuesta de la empresa a una solicitud, si la hubo. */
-  empresaRespondio: boolean;
-  /** Cierre del periodo académico. */
-  cierrePeriodo: Date | null;
+  /** Fecha de finalización de la práctica (no la del periodo académico). */
+  finPractica: Date | null;
 }
 
 export interface EvaluacionSenal {
@@ -30,6 +28,26 @@ export interface UmbralesAcompanamiento {
 /**
  * M8 — Responde a la pregunta operativa del tutor, que no es *qué documento
  * falta* sino *a quién debo llamar hoy*.
+ *
+ * Criterios (cada disparador viaja como motivo legible a la UI):
+ *
+ * | Señal             | Disparador                                                                 |
+ * |-------------------|----------------------------------------------------------------------------|
+ * | En riesgo         | tercer reenvío del mismo documento                                          |
+ * | En riesgo         | obligación pendiente con menos de N días para vencer (parámetro de M12)     |
+ * | En riesgo         | obligación vencida                                                          |
+ * | En riesgo         | práctica activa sin ningún documento cargado y ya pasó su fecha de fin      |
+ * | Requiere atención | X días sin actividad (parámetro de M12)                                     |
+ * | Requiere atención | segundo reenvío del mismo documento                                         |
+ * | Requiere atención | documentos devueltos/ilegibles/en revisión con inicio en ≤ 15 días          |
+ * | Requiere atención | ningún documento cargado con inicio en ≤ 15 días (o ya pasado), sin activar |
+ * | Al día            | ningún disparador; también toda práctica terminada (cerrada, reprobada,     |
+ * |                   | anulada o cancelada), que ya no requiere acompañamiento                     |
+ *
+ * «0/0 documentos» por sí solo NO es riesgo: una práctica recién inscrita aún no carga nada. Sí lo es si la
+ * práctica ya está activa y terminó sin soportes, y pide atención si el inicio está próximo.
+ * Se retiró «empresa sin responder»: SIPRA no registra respuestas de la empresa (se calculaba con el conteo de
+ * documentos del estudiante, lo que marcaba en riesgo toda práctica nueva con empresa).
  */
 export class AcompanamientoDomainService {
   evaluar(
@@ -41,6 +59,9 @@ export class AcompanamientoDomainService {
       diasVencimientoRiesgo: DIAS_VENCIMIENTO_RIESGO,
     },
   ): EvaluacionSenal {
+    if (practica.esTerminal) {
+      return { senal: SenalAcompanamiento.AL_DIA, disparadores: [] };
+    }
     const riesgo: string[] = [];
     const atencion: string[] = [];
 
@@ -71,8 +92,18 @@ export class AcompanamientoDomainService {
       atencion.push('documentación incompleta con inicio próximo');
     }
 
-    if (!contexto.empresaRespondio && datos.empresaId) {
-      riesgo.push('empresa sin responder');
+    const sinDocumentos = contexto.estadosDocumentos.length === 0;
+    if (
+      sinDocumentos &&
+      practica.estado !== EstadoPractica.ACTIVA &&
+      datos.fechaInicio &&
+      diasHasta(datos.fechaInicio, ahora) <= 15
+    ) {
+      atencion.push(
+        diasHasta(datos.fechaInicio, ahora) < 0
+          ? 'ningún documento cargado y la fecha de inicio ya pasó'
+          : 'ningún documento cargado con inicio próximo',
+      );
     }
 
     const vencimientoProximo = contexto.obligaciones.some(
@@ -92,11 +123,11 @@ export class AcompanamientoDomainService {
 
     if (
       practica.estado === EstadoPractica.ACTIVA &&
-      contexto.estadosDocumentos.length === 0 &&
-      contexto.cierrePeriodo &&
-      ahora.getTime() >= contexto.cierrePeriodo.getTime()
+      sinDocumentos &&
+      contexto.finPractica &&
+      ahora.getTime() >= contexto.finPractica.getTime()
     ) {
-      riesgo.push('práctica activa sin ningún soporte al cierre del periodo');
+      riesgo.push('práctica activa sin ningún documento y ya pasó su fecha de fin');
     }
 
     if (riesgo.length > 0) {

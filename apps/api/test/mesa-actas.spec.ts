@@ -510,8 +510,11 @@ describe('Datos de la práctica que gobiernan la comparación (remuneración y r
     const m = montarMesaActas();
     await caso(m, 'c1');
     await expect(m.gestionarPractica.actualizarVacante('pra-c1', { responsableArl: 'cun' }, coord())).rejects.toBeInstanceOf(BadRequestException);
-    // G5: administración ya no modifica prácticas (403) y el estudiante ya no edita tras el registro.
-    await expect(m.gestionarPractica.actualizarVacante('pra-c1', { tipoRemuneracion: 'remunerada' }, admin())).rejects.toBeInstanceOf(ForbiddenException);
+    // 0.68.0: administración modifica la práctica, pero la regla del acta la alcanza igual que a coordinación (400: corrección
+    // controlada). El estudiante ya no edita tras el registro.
+    const remuneracionAntes = m.practicas.get('pra-c1')!.instantanea().tipoRemuneracion;
+    await expect(m.gestionarPractica.actualizarVacante('pra-c1', { tipoRemuneracion: 'remunerada' }, admin())).rejects.toBeInstanceOf(BadRequestException);
+    expect(m.practicas.get('pra-c1')!.instantanea().tipoRemuneracion).toBe(remuneracionAntes);
     await expect(m.gestionarPractica.actualizarVacante('pra-c1', { cargo: 'Analista' }, estudiante('pra-c1'))).rejects.toBeInstanceOf(ForbiddenException);
     // Los demás datos de la vacante los sigue editando coordinación.
     await expect(m.gestionarPractica.actualizarVacante('pra-c1', { cargo: 'Analista' }, coord())).resolves.toBeDefined();
@@ -526,11 +529,12 @@ describe('Datos de la práctica que gobiernan la comparación (remuneración y r
     expect(m.practicas.get('pra-x')!.instantanea().tipoRemuneracion).toBe('remunerada');
   });
 
-  it('25 · coordinación y analista corrigen con justificación; sin ella (o los demás perfiles, incluida administración) no', async () => {
+  it('25 · coordinación, analista y administración corrigen con justificación; sin ella (o los demás perfiles) no', async () => {
     const m = montarMesaActas();
     await caso(m, 'c1', DISCREPANTE);
     await expect(m.gestionarPractica.corregirDatosGobernantes('pra-c1', { responsableArl: 'empresa', justificacion: 'corto' }, coord())).rejects.toBeInstanceOf(BadRequestException);
-    for (const actor of [estudiante('pra-c1'), aux(), actorDe(Rol.TUTOR), actorDe(Rol.EMPRESA), admin(), actorDe(Rol.DIRECTOR)]) {
+    await expect(m.gestionarPractica.corregirDatosGobernantes('pra-c1', { responsableArl: 'empresa', justificacion: 'corto' }, admin())).rejects.toBeInstanceOf(BadRequestException);
+    for (const actor of [estudiante('pra-c1'), aux(), actorDe(Rol.TUTOR), actorDe(Rol.EMPRESA), actorDe(Rol.DIRECTOR)]) {
       await expect(m.gestionarPractica.corregirDatosGobernantes('pra-c1', { responsableArl: 'empresa', justificacion: 'Corrección acordada con la empresa.' }, actor)).rejects.toBeInstanceOf(ForbiddenException);
     }
     const r = await m.gestionarPractica.corregirDatosGobernantes('pra-c1', { responsableArl: 'empresa', justificacion: 'Corrección acordada con la empresa.' }, coord());
@@ -540,6 +544,10 @@ describe('Datos de la práctica que gobiernan la comparación (remuneración y r
     // Sin cambios reales: no se audita ni se recalcula nada.
     const r3 = await m.gestionarPractica.corregirDatosGobernantes('pra-c1', { responsableArl: 'empresa', justificacion: 'Se confirma el mismo valor.' }, coord());
     expect(r3.actaIniciacion).toBe('sin_cambios');
+    // Administración: misma corrección controlada (justificación y recálculo del acta).
+    const r4 = await m.gestionarPractica.corregirDatosGobernantes('pra-c1', { responsableArl: 'cun', justificacion: 'Ajuste institucional documentado.' }, admin());
+    expect(r4).toMatchObject({ responsableArl: 'cun' });
+    expect(r4.actaIniciacion).not.toBe('sin_cambios');
   });
 
   it('26 · el cambio recalcula una validación sin decidir en una ronda nueva y conserva las evidencias anteriores', async () => {

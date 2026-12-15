@@ -1,0 +1,1 @@
+Te dice si está vigente, y te da una recomendación. Pero es solo eso, una ayuda: la decisión final siempre es tuya.

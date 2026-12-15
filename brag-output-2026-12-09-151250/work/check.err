@@ -1,0 +1,24 @@
+[hyperframes] check: the report is saved to C:\app_sipra_2\sipra-practicas-main\brag-output-2026-12-09-151250\composition\.hyperframes\artifacts\checks\9f7952dd-2934-4295-b4cd-4fcc750870c5.json when the check ends, unless a warning says it could not be saved
+[hyperframes] check: starting Chrome
+[hyperframes] check: loading the page
+[hyperframes] check: waiting for the page to be ready
+[hyperframes] check: checking samples
+[hyperframes] check: samples 3/9
+[hyperframes] check: samples 6/9
+[hyperframes] check: samples 9/9
+[hyperframes] check: running the overlap pass
+[hyperframes] check: craft 116/464
+[hyperframes] check: craft 232/464
+[hyperframes] check: craft 348/464
+[hyperframes] check: still running the overlap pass (0 s in this step)
+[hyperframes] check: craft 464/464
+[hyperframes] check: overlap 6/23
+[hyperframes] check: overlap 12/23
+[hyperframes] check: overlap 18/23
+[hyperframes] check: overlap 23/23
+[hyperframes] check: checking samples
+[hyperframes] check: analyze 0/3
+[hyperframes] check: analyzing the samples
+[hyperframes] check: analyze 1/3
+[hyperframes] check: analyze 2/3
+[hyperframes] check: report saved to C:\app_sipra_2\sipra-practicas-main\brag-output-2026-12-09-151250\composition\.hyperframes\artifacts\checks\9f7952dd-2934-4295-b4cd-4fcc750870c5.json

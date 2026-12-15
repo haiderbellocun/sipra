@@ -1,0 +1,60 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/geist.woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; font-family: "Nunito", sans-serif; color: var(--color-ink); }
+    .s3-etq { position: absolute; left: 150px; top: 120px; display: flex; align-items: center; gap: 14px; font: 800 30px "Nunito"; }
+    .s3-etq i { width: 14px; height: 14px; border-radius: 50%; background: var(--color-sun); display: block; }
+    .s3-titulo { position: absolute; left: 150px; top: 200px; font: 900 104px/1.05 "Nunito"; letter-spacing: -0.02em; }
+    .s3-titulo b { color: var(--color-accent-ink); font-weight: 900; }
+    .s3-via { position: absolute; left: 150px; top: 520px; width: 1620px; height: 190px; background: #fffdf8; border-radius: 95px;
+      box-shadow: 0 30px 60px -26px rgba(90, 60, 25, 0.35), inset 0 0 0 2px rgba(4, 60, 67, 0.06); }
+    .s3-estacion { position: absolute; top: 230px; font: 800 34px "Nunito"; color: var(--color-ink-soft); }
+    .s3-practica { position: absolute; left: 30px; top: 30px; width: 640px; height: 130px; border-radius: 65px; background: var(--color-accent-ink);
+      color: #fff; display: flex; align-items: center; gap: 22px; padding: 0 34px; }
+    .s3-practica .av { width: 74px; height: 74px; border-radius: 50%; background: #fff; color: var(--color-accent-ink); display: grid; place-items: center;
+      font: 900 30px "Nunito"; flex: none; }
+    .s3-practica b { display: block; font: 800 32px/1.1 "Nunito"; white-space: nowrap; }
+    .s3-practica small { display: block; font: 700 28px "Nunito"; opacity: 0.9; }
+    .s3-meta { position: absolute; right: 30px; top: 30px; width: 300px; height: 130px; border-radius: 65px; border: 4px dashed rgba(4, 60, 67, 0.3);
+      display: grid; place-items: center; font: 900 40px "Nunito"; color: var(--color-ink-soft); }
+    .s3-candado { position: absolute; left: 1020px; top: 470px; width: 150px; height: 290px; display: grid; place-items: center; }
+    .s3-candado .barra { position: absolute; left: 66px; top: 0; width: 18px; height: 290px; border-radius: 9px; background: var(--color-coral-ink); }
+    .s3-candado .icono { position: relative; width: 132px; height: 132px; border-radius: 50%; background: #fff3ef; border: 6px solid var(--color-coral-ink);
+      display: grid; place-items: center; }
+    .s3-candado svg { width: 66px; height: 66px; }
+    .s3-falta { position: absolute; left: 820px; top: 800px; font: 800 40px "Nunito"; color: var(--color-coral-ink); white-space: nowrap; }
+    .s3-cita { position: absolute; left: 150px; top: 900px; font: 700 34px "Nunito"; color: var(--color-ink-soft); }
+  </style>
+  <div id="root" data-composition-id="s3" data-width="1920" data-height="1080">
+    <div class="s3-etq" id="s3-etq"><i></i>Una regla que no se negocia</div>
+    <div class="s3-titulo" id="s3-titulo">Sin <b>ARL</b>,<br>no arranca.</div>
+    <div class="s3-via" id="s3-via">
+      <div class="s3-practica" id="s3-practica"><span class="av">EE</span><span><b>Estudiante Ejemplo 0412</b><small>En validación</small></span></div>
+      <div class="s3-meta" id="s3-meta">Activa</div>
+    </div>
+    <div class="s3-candado" id="s3-candado">
+      <div class="barra"></div>
+      <div class="icono" id="s3-icono"><svg viewBox="0 0 24 24" fill="none" stroke="#b8231f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+    </div>
+    <div class="s3-falta" id="s3-falta">Falta: afiliación a ARL</div>
+    <div class="s3-cita" id="s3-cita">Ninguna configuración ni rol la omite.</div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#s3-etq", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.6, ease: "back.out(1.6)" }, 0.1);
+      tl.fromTo("#s3-titulo", { opacity: 0, y: 50 }, { opacity: 1, y: 0, duration: 0.7, ease: "back.out(1.6)" }, 0.3);
+      tl.fromTo("#s3-via", { opacity: 0, y: 60, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.8, ease: "back.out(1.4)" }, 0.6);
+      tl.fromTo("#s3-candado", { opacity: 0, y: -60 }, { opacity: 1, y: 0, duration: 0.6, ease: "back.out(2)" }, 1.4);
+      // La práctica intenta pasar a «Activa» y rebota contra la compuerta («sin afiliación a ARL»)
+      tl.to("#s3-practica", { x: 250, duration: 0.55, ease: "power2.in" }, 2.85);
+      tl.to("#s3-practica", { x: 40, duration: 0.9, ease: "elastic.out(1, 0.45)" }, 3.4);
+      tl.to("#s3-icono", { rotation: -12, duration: 0.08, ease: "power2.out" }, 3.4);
+      tl.to("#s3-icono", { rotation: 0, duration: 0.7, ease: "elastic.out(1.2, 0.3)" }, 3.48);
+      tl.fromTo("#s3-falta", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.5, ease: "back.out(1.8)" }, 3.55);
+      tl.fromTo("#s3-cita", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.35, ease: "power2.out" }, 4.75);
+      tl.to(["#s3-titulo", "#s3-via", "#s3-candado", "#s3-falta", "#s3-cita", "#s3-etq"], { opacity: 0, y: -40, duration: 0.3, ease: "power3.in", stagger: 0.03 }, 6.85);
+      window.__timelines["s3"] = tl;
+    })();
+  </script>
+</template>

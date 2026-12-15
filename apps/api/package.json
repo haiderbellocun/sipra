@@ -39,6 +39,7 @@
     "test:pg:decision-camara": "ts-node --transpile-only herramientas/verificar-decision-camara-pg.ts",
     "test:pg:expediente": "ts-node --transpile-only herramientas/verificar-expediente-documental-pg.ts",
     "test:pg:historico": "ts-node --transpile-only herramientas/verificar-historico-pg.ts",
+    "usuarios:importar": "ts-node --transpile-only herramientas/importar-usuarios.ts",
     "historico:dry-run": "node --max-old-space-size=512 -r ts-node/register/transpile-only herramientas/historico-importar.ts --dry-run",
     "historico:import": "node --max-old-space-size=512 -r ts-node/register/transpile-only herramientas/historico-importar.ts",
     "historico:revert": "ts-node --transpile-only herramientas/historico-revertir.ts",

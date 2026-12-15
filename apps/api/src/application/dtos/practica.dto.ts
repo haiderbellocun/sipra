@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   Equals, IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID,
-  Matches, MaxLength, Min, MinLength,
+  Matches, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 import {
   CicloAcademico, ESTADOS_OPERATIVOS, EstadoOperativo, EstadoPractica, ModalidadPractica, OrigenRegistro, SenalAcompanamiento,
@@ -99,9 +99,12 @@ export class ActualizarVacanteDto {
 }
 
 /**
- * G5 · Modificación controlada de una práctica registrada (solo coordinación y analista). Lista CERRADA de campos:
- * no hay estado técnico, fechas, periodo, empresa, nota, horas ni ARL verificada. La justificación es obligatoria
- * y `actualizadaEn` (la versión que se editó) evita sobrescribir en silencio un cambio de otra persona.
+ * G5 · Modificación controlada de una práctica registrada. Lista CERRADA de campos, con permiso POR CAMPO (rol.vo):
+ *  · docente facilitador (sus prácticas asignadas): solo fechas;
+ *  · coordinación y analista: vacante/FUR, remuneración, responsable de la ARL, modalidad y fechas;
+ *  · administración: además periodo, empresa, docente asignado, horas y nota (edición amplia).
+ * Nunca: estado técnico ni ARL verificada (tienen su propio flujo). La justificación es obligatoria y `actualizadaEn`
+ * (la versión que se editó) evita sobrescribir en silencio un cambio de otra persona.
  */
 export class ModificarPracticaDto {
   @ApiPropertyOptional({ enum: ModalidadPractica }) @IsOptional() @IsEnum(ModalidadPractica) modalidad?: ModalidadPractica;
@@ -118,6 +121,22 @@ export class ModificarPracticaDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) jefeInmediatoTelefono?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) ciudad?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) funcionesRelevantes?: string;
+  @ApiPropertyOptional({ description: 'Fecha de inicio (AAAA-MM-DD). Docente asignado, coordinación, analista y administración.' })
+  @IsOptional() @IsDateString() fechaInicio?: string;
+  @ApiPropertyOptional({ description: 'Fecha de finalización (AAAA-MM-DD). Debe ser igual o posterior al inicio.' })
+  @IsOptional() @IsDateString() fechaFin?: string;
+  @ApiPropertyOptional({ description: 'Solo administración: periodo académico existente que oferte la modalidad.' })
+  @IsOptional() @IsString() @MaxLength(20) periodoAcademico?: string;
+  @ApiPropertyOptional({ description: 'Solo administración: razón social de la organización receptora.' })
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(200) empresaRazonSocial?: string;
+  @ApiPropertyOptional({ description: 'Solo administración: NIT o identificación de la organización (se vincula si es una empresa habilitada).' })
+  @IsOptional() @IsString() @MinLength(3) @MaxLength(40) empresaNit?: string;
+  @ApiPropertyOptional({ description: 'Solo administración: docente facilitador (activo, con escritura y la escuela en su alcance).' })
+  @IsOptional() @IsUUID() tutorId?: string;
+  @ApiPropertyOptional({ description: 'Solo administración: horas registradas (entero ≥ 0).' })
+  @IsOptional() @IsInt() @Min(0) horasRegistradas?: number;
+  @ApiPropertyOptional({ description: 'Solo administración: nota de 0,0 a 5,0, coherente con el estado.' })
+  @IsOptional() @IsNumber() @Min(0) @Max(5) nota?: number;
   @ApiProperty({ description: 'Motivo del cambio; queda en la auditoría (mínimo 10 caracteres).' })
   @IsString() @MinLength(10) @MaxLength(1000) justificacion!: string;
   @ApiPropertyOptional({ description: 'Versión que se editó (`gobierno.actualizadaEn`); si la práctica cambió después, 409.' })
@@ -130,6 +149,8 @@ export class CambiarEstadoOperativoDto {
   @ApiProperty({ description: 'Motivo del cambio; queda en la auditoría (mínimo 10 caracteres).' })
   @IsString() @MinLength(10) @MaxLength(1000) justificacion!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() actualizadaEn?: string;
+  @ApiPropertyOptional({ description: 'Solo administración y destino «cerrado»: cierre EXCEPCIONAL sin el 100 % documental.' })
+  @IsOptional() @IsBoolean() cierreExcepcional?: boolean;
 }
 
 export class DestinoOperativoDto {
@@ -137,6 +158,16 @@ export class DestinoOperativoDto {
   @ApiProperty() etiqueta!: string;
   @ApiProperty() disponible!: boolean;
   @ApiPropertyOptional({ nullable: true, description: 'Por qué no está disponible, en lenguaje operativo' }) motivo!: string | null;
+  @ApiPropertyOptional({ description: 'Solo administración: «Cerrado» bloqueado por el requisito documental, disponible como cierre excepcional' })
+  cierreExcepcionalDisponible?: boolean;
+}
+
+/** Qué puede editar quien consulta (lo decide el servidor; la interfaz solo lo refleja). */
+export class PermisosGobiernoDto {
+  @ApiProperty() estado!: boolean;
+  @ApiProperty() fechas!: boolean;
+  @ApiProperty({ description: 'Vacante/FUR, remuneración, responsable de la ARL y modalidad' }) datos!: boolean;
+  @ApiProperty({ description: 'Periodo, empresa, docente, horas y nota (solo administración)' }) amplia!: boolean;
 }
 
 /** G5 · Gobierno de la práctica en el detalle: estado operativo para todos; acciones solo para quien modifica. */
@@ -144,7 +175,8 @@ export class GobiernoPracticaDto {
   @ApiProperty({ enum: ESTADOS_OPERATIVOS }) estadoOperativo!: EstadoOperativo;
   @ApiProperty() etiquetaEstadoOperativo!: string;
   @ApiProperty({ description: 'Versión para el control optimista de las modificaciones' }) actualizadaEn!: string;
-  @ApiProperty({ description: 'Solo coordinación y analista modifican la práctica' }) puedeModificar!: boolean;
+  @ApiProperty({ description: 'Puede cambiar algo de la práctica (estado, fechas o datos)' }) puedeModificar!: boolean;
+  @ApiProperty({ type: PermisosGobiernoDto }) permisos!: PermisosGobiernoDto;
   @ApiProperty({ type: [DestinoOperativoDto] }) destinos!: DestinoOperativoDto[];
   @ApiProperty({ type: [String], description: 'Asuntos para revisar (p. ej., responsable de la ARL frente a la modalidad)' }) pendientes!: string[];
 }
@@ -224,4 +256,27 @@ export class PracticaRespuestaDto {
   @ApiProperty({ type: [String], description: 'Estados a los que puede transicionar ahora.' })
   transicionesPosibles!: EstadoPractica[];
   @ApiProperty() ultimaActividad!: string;
+}
+
+/** Historial de la práctica: una fila por cambio relevante (proyección de solo lectura de la auditoría). */
+export class CambioHistorialDto {
+  @ApiProperty() campo!: string;
+  @ApiProperty() etiqueta!: string;
+  @ApiProperty({ nullable: true, type: String }) anterior!: string | null;
+  @ApiProperty({ nullable: true, type: String }) nuevo!: string | null;
+  @ApiProperty({ description: 'Dato personal: se informa que cambió, nunca su valor' }) datoPersonal!: boolean;
+}
+
+export class EntradaHistorialDto {
+  @ApiProperty() ocurridoEn!: string;
+  @ApiProperty() accion!: string;
+  @ApiProperty() etiquetaAccion!: string;
+  @ApiProperty({ nullable: true, type: String }) actorId!: string | null;
+  @ApiProperty({ nullable: true, type: String }) actorNombre!: string | null;
+  @ApiProperty({ nullable: true, type: String }) actorCorreo!: string | null;
+  @ApiProperty({ nullable: true, type: String }) actorRol!: string | null;
+  @ApiProperty({ nullable: true, type: String }) actorRolEtiqueta!: string | null;
+  @ApiProperty({ nullable: true, type: String }) motivo!: string | null;
+  @ApiProperty({ type: [CambioHistorialDto] }) cambios!: CambioHistorialDto[];
+  @ApiProperty({ type: [String] }) detalles!: string[];
 }

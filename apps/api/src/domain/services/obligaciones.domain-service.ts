@@ -48,6 +48,22 @@ export class ObligacionesDomainService {
   }
 
   /**
+   * Tras corregir las fechas de la práctica: obligaciones ABIERTAS cuya fecha límite depende de las fechas (ARL,
+   * reporte de plaza, certificación) y ya no coincide con la plantilla. La autorización de tratamiento no depende de
+   * las fechas. El llamador aplica `Obligacion.reprogramar`.
+   */
+  porReprogramar(practica: Practica, existentes: readonly Obligacion[], ahora: Date = new Date()): { obligacion: Obligacion; fechaLimite: Date }[] {
+    const plantillas = this.plantillasPara(practica, ahora).filter((p) => p.tipo !== TipoObligacion.AUTORIZACION_TRATAMIENTO);
+    const resultado: { obligacion: Obligacion; fechaLimite: Date }[] = [];
+    for (const o of existentes) {
+      if (o.estado !== EstadoObligacion.PENDIENTE && o.estado !== EstadoObligacion.VENCIDA) continue;
+      const plantilla = plantillas.find((p) => p.tipo === o.tipo);
+      if (plantilla && plantilla.fechaLimite.getTime() !== o.fechaLimite.getTime()) resultado.push({ obligacion: o, fechaLimite: plantilla.fechaLimite });
+    }
+    return resultado;
+  }
+
+  /**
    * G5 · Tras un cambio de modalidad: qué obligaciones abiertas dejan de aplicar y cuáles faltan. Las cumplidas
    * se conservan; las que ya no aplican no se borran (pasan a «no aplica»); las nuevas se crean pendientes.
    */

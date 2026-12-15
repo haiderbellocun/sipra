@@ -51,8 +51,6 @@ export const NAVEGACION: readonly NavGroup[] = [
       { ruta: '/arl', etiqueta: 'Solicitud de ARL', icono: 'sipra-seguridad', roles: ['estudiante', 'auxiliar', 'coordinador', 'analista', 'administrador', 'tutor'] },
       { ruta: '/registro', etiqueta: 'Registro FUR y cartas', icono: 'sipra-cargar', roles: PERSONAL_PRACTICAS },
       { ruta: '/cumplimiento', etiqueta: 'Cumplimiento', icono: 'sipra-verificado', roles: ['administrador', 'director', 'coordinador', 'analista', 'extension', 'tutor'] },
-      { ruta: '/empresas', etiqueta: 'Empresas', icono: 'sipra-empresa', roles: ['administrador', 'coordinador', 'analista', 'extension', 'empresa'] },
-      { ruta: '/bolsa', etiqueta: 'Bolsa de empleo', icono: 'sipra-oportunidades', roles: null },
     ],
   },
   {
@@ -81,7 +79,6 @@ export const NAVEGACION: readonly NavGroup[] = [
   },
   {
     id: 'soporte', etiqueta: 'Soporte', items: [
-      { ruta: '/pqrs', etiqueta: 'PQRS', icono: 'sipra-correo', roles: ['estudiante', 'coordinador', 'analista', 'administrador', 'auxiliar'] },
       { ruta: '/ayuda', etiqueta: 'Ayuda', icono: 'sipra-ayuda', roles: null },
     ],
   },

@@ -20,6 +20,12 @@ export function etiquetaEstado(e: EstadoCarta): string {
   return e === 'vigente' ? 'Vigente' : e === 'reemplazada' ? 'Reemplazada' : 'Anulada';
 }
 
+/** Estado visible de una carta del historial: el administrativo, y si sigue vigente, su vigencia por fecha. */
+export function estadoVisible(c: Pick<Carta, 'estado' | 'vigencia'>): { clase: string; texto: string } {
+  if (c.estado === 'vigente' && c.vigencia === 'no_vigente') return { clase: 'no_vigente', texto: 'No vigente' };
+  return { clase: c.estado, texto: etiquetaEstado(c.estado) };
+}
+
 /** Opción elegida en la interfaz: carta genérica sin práctica, o ligada a una práctica (destinatario empresa o genérico). */
 export interface OpcionCarta {
   practicaId: string | null;

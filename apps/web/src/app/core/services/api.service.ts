@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { entorno } from '../../../environments/environment';
 import {
-  Carta, CartaPublica, SolicitudCarta, VistaPreviaCarta, VerificacionCarta, CatalogoProceso, ConsolidadoArl, Documento, Empresa, EntradaBitacora, EscribirBitacora, EstadoCierre,
+  Carta, CartaPublica, SolicitudCarta, VistaPreviaCarta, VerificacionCarta, CatalogoProceso, ConsolidadoArl, Documento, Empresa, EntradaBitacora, EntradaHistorial, EscribirBitacora, EstadoCierre,
   EstadoPractica, FilaMatriculaSinu, FiltroPracticas, ModalidadCatalogo, Periodo, Practica, RadicarArl, RegistroFur,
   ReporteTabla, ResultadoAntidiscriminacion, ResumenSincronizacion, SolicitudArl, TableroCumplimiento, FiltrosCumplimiento,
   UsuarioAdministrativo, Vacante, VistaEstudianteSinu, VistaPreviaDistribucion, ResultadoDistribucion,
@@ -252,7 +252,12 @@ export class ApiService {
   }
 
   /** G5 · cambio manual de estado operativo. */
-  cambiarEstadoOperativo(id: string, cuerpo: { destino: string; justificacion: string; actualizadaEn?: string }): Observable<Practica> {
+  /** Historial de cambios (solo lectura). No existe ruta para editarlo ni borrarlo. */
+  historialPractica(id: string): Observable<EntradaHistorial[]> {
+    return this.http.get<EntradaHistorial[]>(`${this.base}/practicas/${id}/historial`);
+  }
+
+  cambiarEstadoOperativo(id: string, cuerpo: { destino: string; justificacion: string; actualizadaEn?: string; cierreExcepcional?: boolean }): Observable<Practica> {
     return this.http.patch<Practica>(`${this.base}/practicas/${id}/estado-operativo`, cuerpo);
   }
 

@@ -391,10 +391,17 @@ describe('Matriz G1 (0.39.1) · gobierno separado de la operación, sobre las ru
 
 describe('G5 · gobierno de la práctica sobre las rutas reales', () => {
   const ruta = (clave: string) => RUTAS.find((r) => r.clave === clave);
-  it('modificar, cambiar estado operativo y transición técnica: exactamente coordinación y analista (sin administración ni dirección)', () => {
-    for (const clave of ['PracticasController.modificar', 'PracticasController.cambiarEstadoOperativo', 'PracticasController.transicionar']) {
-      expect([...(ruta(clave)?.roles ?? [])].sort()).toEqual([Rol.ANALISTA, Rol.COORDINADOR].sort());
+  it('modificar y cambiar estado operativo: coordinación, analista, administración y docente (permiso por campo/destino en el caso de uso); nunca dirección', () => {
+    for (const clave of ['PracticasController.modificar', 'PracticasController.cambiarEstadoOperativo']) {
+      expect([...(ruta(clave)?.roles ?? [])].sort()).toEqual([Rol.ADMINISTRADOR, Rol.ANALISTA, Rol.COORDINADOR, Rol.TUTOR].sort());
     }
+  });
+  it('historial de la práctica: solo internos (nunca estudiante ni empresa); es GET, sin rutas de edición', () => {
+    expect([...(ruta('PracticasController.historial')?.roles ?? [])].sort())
+      .toEqual([Rol.ADMINISTRADOR, Rol.ANALISTA, Rol.COORDINADOR, Rol.DIRECTOR, Rol.TUTOR].sort());
+  });
+  it('transición técnica: exactamente coordinación y analista', () => {
+    expect([...(ruta('PracticasController.transicionar')?.roles ?? [])].sort()).toEqual([Rol.ANALISTA, Rol.COORDINADOR].sort());
   });
   it('G6 · distribución (vista previa y aplicación) y asignación manual de docente: exactamente coordinación y analista', () => {
     for (const clave of ['PracticasController.previsualizarDistribucion', 'PracticasController.aplicarDistribucion', 'PracticasController.asignarTutor']) {

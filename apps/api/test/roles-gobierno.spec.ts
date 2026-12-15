@@ -18,6 +18,7 @@ import * as rolVo from '../src/domain/value-objects/rol.vo';
 import {
   ROLES_ADMINISTRATIVOS, ROLES_INTERNOS, ROLES_OPERACION_PRACTICAS, Rol, alcancePorRol, escuelasDeCoordinacion,
   esCoordinacionInstitucional, esCoordinacionOperativa, puedeGestionarPeriodos, puedeGestionarUsuarios, puedeModificarPractica,
+  puedeCambiarEstadoPractica, puedeCorregirFechasPractica, puedeGobernarPracticaAmpliamente,
   puedeSupervisarInstitucionalmente, rolesGestionablesPor,
 } from '../src/domain/value-objects/rol.vo';
 import { Roles } from '../src/infrastructure/auth/roles.decorator';
@@ -89,8 +90,14 @@ describe('G1 · matriz de capacidades (0.39.1)', () => {
     expect(de(puedeGestionarUsuarios)).toEqual([Rol.ADMINISTRADOR, Rol.DIRECTOR].sort());
   });
 
-  it('modificar práctica (G5): EXCLUSIVAMENTE coordinador + analista; ni administrador ni director', () => {
-    expect(de(puedeModificarPractica)).toEqual([Rol.ANALISTA, Rol.COORDINADOR]);
+  it('modificar práctica (G5, dic. 2026): coordinador, analista y administrador; nunca el director', () => {
+    expect(de(puedeModificarPractica)).toEqual([Rol.ADMINISTRADOR, Rol.ANALISTA, Rol.COORDINADOR].sort());
+  });
+
+  it('estados y fechas: además el docente facilitador; edición amplia, retroceso y cierre excepcional: solo administración', () => {
+    expect(de(puedeCambiarEstadoPractica)).toEqual([Rol.ADMINISTRADOR, Rol.ANALISTA, Rol.COORDINADOR, Rol.TUTOR].sort());
+    expect(de(puedeCorregirFechasPractica)).toEqual([Rol.ADMINISTRADOR, Rol.ANALISTA, Rol.COORDINADOR, Rol.TUTOR].sort());
+    expect(de(puedeGobernarPracticaAmpliamente)).toEqual([Rol.ADMINISTRADOR]);
   });
 
   it('supervisión institucional: administrador + director', () => {

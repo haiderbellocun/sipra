@@ -1,0 +1,1 @@
+Subes el certificado de e pe ese, y SIPRA lo lee por ti: tipo de afiliado, estado, fecha de expedición. Y lo lee aquí mismo.

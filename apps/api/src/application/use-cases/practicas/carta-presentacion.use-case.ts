@@ -6,7 +6,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { AccionAuditada } from '../../../domain/entities/auditoria.entity';
 import { CartaPresentacion, DatosCarta } from '../../../domain/entities/carta-presentacion.entity';
 import { MATRIZ_MODALIDADES, ModalidadPractica, definicionModalidad } from '../../../domain/entities/modalidad.entity';
-import { PeriodoAcademico, TipoVentana } from '../../../domain/entities/periodo.entity';
+import { PeriodoAcademico } from '../../../domain/entities/periodo.entity';
 import { Practica } from '../../../domain/entities/practica.entity';
 import { Usuario } from '../../../domain/entities/usuario.entity';
 import {
@@ -19,8 +19,8 @@ import {
   MatriculaSinu, SINU, SinuPort,
 } from '../../../domain/ports/out/servicios-externos.port';
 import {
-  DESTINATARIO_GENERICO, DocumentoCarta, PATRON_REFERENCIA, ResponsableArlCarta, SnapshotCarta, construirReferencia,
-  enmascararDocumento, fechaColombia, nivelLegible, nombreArchivoCarta, redactarCarta,
+  DESTINATARIO_GENERICO, DocumentoCarta, PATRON_REFERENCIA, ResponsableArlCarta, SnapshotCarta, VigenciaCarta, construirReferencia,
+  enmascararDocumento, fechaCalendario, fechaColombia, nivelLegible, nombreArchivoCarta, redactarCarta, vigenciaPorFecha,
 } from '../../../domain/services/carta-presentacion.plantilla';
 import { JUSTIFICACION_MINIMA } from '../../../domain/services/justificacion-decision';
 import { Rol, escuelasDeCoordinacion } from '../../../domain/value-objects/rol.vo';
@@ -38,17 +38,22 @@ export const ROLES_CONSULTAN_CARTA: readonly Rol[] = [...ROLES_EMITEN_CARTA, Rol
 /** Quién ANULA una carta emitida (con motivo): coordinación y analista. */
 export const ROLES_ANULAN_CARTA: readonly Rol[] = [Rol.COORDINADOR, Rol.ANALISTA];
 
-export const MENSAJE_VENTANA_CERRADA = 'Generación de carta no disponible para este período.';
 /** Mismo mensaje para «no existe», «no es estudiante», «sin carta», «solo anuladas/reemplazadas»: no revela nada. */
 export const MENSAJE_SIN_CARTA_PUBLICA = 'No encontramos una carta de presentación vigente asociada a este número de identificación.';
 export const MENSAJE_DOCUMENTO_INVALIDO = 'Escribe un número de identificación válido (solo números o letras).';
 export const MENSAJE_NO_VIGENTE = 'La carta consultada ya no se encuentra vigente.';
 export const MENSAJE_TOKEN_INVALIDO = 'El enlace de descarga no es válido o venció. Consulta de nuevo la carta.';
 
-/** Lo que la consulta pública muestra de cada carta VIGENTE: lo mínimo para identificarla (nada interno). */
+/**
+ * Lo que la consulta pública muestra de cada carta no reemplazada ni anulada: lo mínimo para identificarla (nada
+ * interno). `estado` es la vigencia POR FECHA: pasada la fecha límite de registro del periodo, «no_vigente» (la carta
+ * sigue siendo consultable y su estado queda explícito).
+ */
 export interface CartaPublica {
-  referencia: string; estado: 'vigente'; estudiante: string; programa: string; nivel: string; modalidad: string;
+  referencia: string; estado: VigenciaCarta; estudiante: string; programa: string; nivel: string; modalidad: string;
   fechaExpedicion: string; destinatario: string;
+  /** Fecha límite de validez en texto («martes 31 de marzo de 2026»); `null` en cartas anteriores a este dato. */
+  validaHasta: string | null;
   /** Token firmado y temporal (10 min) para descargar ESTA carta. */
   tokenDescarga: string;
 }
@@ -70,7 +75,10 @@ export interface PracticaParaCarta { id: string; modalidad: string; modalidadEti
 
 export interface VistaPreviaCarta {
   periodoAcademico: string;
+  /** Histórico: la expedición ya no tiene fecha límite (siempre `true`). La validez la fija `validaHasta`. */
   ventanaAbierta: boolean;
+  /** Hasta cuándo valdrá la carta: fecha límite de registro del periodo (texto) o `null` si el periodo no la define. */
+  validaHasta: string | null;
   estudiante: { nombre: string; tipoDocumento: string | null; documento: string; programa: string; nivel: string } | null;
   practicas: PracticaParaCarta[];
   modalidadesOfertadas: { modalidad: string; etiqueta: string }[];
@@ -95,6 +103,9 @@ export interface CartaRespuesta {
   generadaPor: string;
   referencia: string | null;
   estado: 'vigente' | 'reemplazada' | 'anulada';
+  /** Vigencia por fecha (fecha límite de registro del periodo); independiente del estado administrativo. */
+  vigencia: VigenciaCarta;
+  validaHasta: string | null;
   modalidad: string | null;
   modalidadEtiqueta: string | null;
   destinatario: string;
@@ -105,8 +116,8 @@ export interface CartaRespuesta {
 export type VerificacionCarta =
   | { encontrada: false }
   | {
-    encontrada: true; referencia: string; estado: 'vigente' | 'reemplazada' | 'anulada'; estudiante: string; documento: string;
-    programa: string; nivel: string; modalidad: string; fechaExpedicion: string;
+    encontrada: true; referencia: string; estado: 'vigente' | 'reemplazada' | 'anulada' | 'no_vigente'; estudiante: string; documento: string;
+    programa: string; nivel: string; modalidad: string; fechaExpedicion: string; validaHasta: string | null;
   };
 
 interface Resolucion {
@@ -125,8 +136,9 @@ interface Resolucion {
  * - Destinatario: «A QUIEN CORRESPONDA» (sin práctica, o si se pide genérica) o la organización VINCULADA a la práctica.
  * - Modalidad y responsable de ARL: los de la práctica; sin práctica, la modalidad elegida entre las ofertadas en el
  *   periodo y la ARL «por definir al registrar» (sin inferir el responsable). Con práctica y sin responsable: bloqueo.
- * - Ventana: el estudiante solo dentro de la ventana CARTA_PRESENTACION del periodo; los perfiles internos no dependen de
- *   ella (regla existente). Las cartas emitidas se siguen descargando siempre.
+ * - Expedición SIN fecha límite (validación con usuarios, dic. 2026): ya no depende de la ventana CARTA_PRESENTACION.
+ *   La carta dice que es válida hasta la fecha límite de registro del periodo (ventana REGISTRO_FUR); pasada esa fecha,
+ *   la consulta y la verificación públicas la muestran «No vigente», sin ocultarla.
  * - Emisión: referencia única no adivinable, snapshot, PDF guardado con su SHA-256 (se entrega SIEMPRE ese archivo),
  *   reemplazo de la carta vigente equivalente y auditoría. Nada se borra ni se edita.
  */
@@ -266,7 +278,9 @@ export class CartaPresentacionUseCase {
     const usuario = await this.usuarios.buscarPorDocumento(documento);
     const vigentes = usuario && usuario.rol === Rol.ESTUDIANTE
       ? (await this.cartas.listar({ estudianteId: usuario.id })).filter((c) => c.estado === 'vigente' && c.esDigital)
-        .sort((a, b) => b.instantanea().generadaEn.getTime() - a.instantanea().generadaEn.getTime())
+        .sort((a, b) =>
+          Number(vigenciaPorFecha(a.instantanea().snapshot, ahora) === 'no_vigente') - Number(vigenciaPorFecha(b.instantanea().snapshot, ahora) === 'no_vigente')
+          || b.instantanea().generadaEn.getTime() - a.instantanea().generadaEn.getTime())
       : [];
     if (vigentes.length === 0) {
       this.metricas?.cartasPublicas.inc({ operacion: 'consulta', resultado: 'sin_resultado' });
@@ -277,8 +291,9 @@ export class CartaPresentacionUseCase {
       const d = c.instantanea();
       const s = d.snapshot!;
       return {
-        referencia: d.referencia!, estado: 'vigente' as const, estudiante: s.estudianteNombre, programa: s.programa, nivel: s.nivel,
+        referencia: d.referencia!, estado: vigenciaPorFecha(s, ahora), estudiante: s.estudianteNombre, programa: s.programa, nivel: s.nivel,
         modalidad: s.modalidadEtiqueta, fechaExpedicion: s.fechaTexto, destinatario: s.destinatario.nombre,
+        validaHasta: s.validaHastaTexto ?? null,
         tokenDescarga: emitirTokenCarta(secreto, d.id, ahora.getTime()),
       };
     });
@@ -293,7 +308,11 @@ export class CartaPresentacionUseCase {
     return { cartas, mensaje: null };
   }
 
-  /** Descarga PÚBLICA con el token de la consulta: solo si la carta SIGUE vigente, y el PDF emitido (SHA-256 verificado). */
+  /**
+   * Descarga PÚBLICA con el token de la consulta: solo si la carta no fue reemplazada ni anulada, y el PDF emitido
+   * (SHA-256 verificado). Una carta vencida POR FECHA se sigue entregando: el propio PDF declara su fecha límite y la
+   * consulta la marca «No vigente».
+   */
   async descargarPublica(token: unknown, origen: { ip: string | null }, ahora: Date = new Date()): Promise<{ nombreArchivo: string; contenido: Buffer }> {
     const cartaId = verificarTokenCarta(this.secretoTokens(), token, ahora.getTime());
     const carta = cartaId ? await this.cartas.buscarPorId(cartaId) : null;
@@ -327,15 +346,18 @@ export class CartaPresentacionUseCase {
   }
 
   /** Verificación PÚBLICA: solo lo mínimo, desde el snapshot (nunca datos actuales ni internos). */
-  async verificar(referenciaBruta: string): Promise<VerificacionCarta> {
+  async verificar(referenciaBruta: string, ahora: Date = new Date()): Promise<VerificacionCarta> {
     const referencia = (referenciaBruta ?? '').trim().toUpperCase();
     if (!PATRON_REFERENCIA.test(referencia)) return { encontrada: false };
     const carta = await this.cartas.buscarPorReferencia(referencia);
     const s = carta?.instantanea().snapshot;
     if (!carta || !s) return { encontrada: false };
     return {
-      encontrada: true, referencia, estado: carta.estado, estudiante: s.estudianteNombre, documento: enmascararDocumento(s.documento),
+      encontrada: true, referencia,
+      estado: carta.estado === 'vigente' ? vigenciaPorFecha(s, ahora) : carta.estado,
+      estudiante: s.estudianteNombre, documento: enmascararDocumento(s.documento),
       programa: s.programa, nivel: s.nivel, modalidad: s.modalidadEtiqueta, fechaExpedicion: s.fechaTexto,
+      validaHasta: s.validaHastaTexto ?? null,
     };
   }
 
@@ -367,8 +389,12 @@ export class CartaPresentacionUseCase {
 
     const bloqueos: string[] = [];
     const advertencias: string[] = [];
-    const ventanaAbierta = periodo.ventanaAbierta(TipoVentana.CARTA_PRESENTACION, ahora);
-    if (actor.rol === Rol.ESTUDIANTE && !ventanaAbierta) bloqueos.push(MENSAJE_VENTANA_CERRADA);
+    // La expedición no tiene fecha límite; la validez llega hasta el límite de registro del periodo.
+    const limiteRegistro = periodo.cronograma().limiteRegistro;
+    const validez = limiteRegistro ? fechaCalendario(limiteRegistro) : null;
+    if (!validez && actor.rol !== Rol.ESTUDIANTE) {
+      advertencias.push(`El periodo ${periodo.codigo} no tiene fecha límite de registro: la carta dirá que vale hasta ese límite, sin fecha.`);
+    }
     if (!perfil.documento) bloqueos.push('El estudiante no tiene número de identificación registrado.');
     if (!matricula) bloqueos.push('No encontramos la matrícula del estudiante en SINU: sin programa y nivel no se expide la carta.');
 
@@ -419,14 +445,15 @@ export class CartaPresentacionUseCase {
         programa: matricula.programaNombre, ciclo: matricula.ciclo, nivel: nivelLegible(matricula.ciclo),
         periodoAcademico: periodo.codigo, modalidad, modalidadEtiqueta: definicionModalidad(modalidad).etiqueta,
         destinatario, responsableArl, practicaId: practica?.id ?? null, escuelaId,
-        fechaExpedicion: fecha.iso, fechaTexto: fecha.texto, firmante,
+        fechaExpedicion: fecha.iso, fechaTexto: fecha.texto,
+        validaHasta: validez?.iso ?? null, validaHastaTexto: validez?.texto ?? null, firmante,
       }
       : null;
     const documento = snapshotBase ? redactarCarta({ ...snapshotBase, referencia: 'Se asigna al emitir' }) : null;
 
     return {
       vista: {
-        periodoAcademico: periodo.codigo, ventanaAbierta,
+        periodoAcademico: periodo.codigo, ventanaAbierta: true, validaHasta: validez?.texto ?? null,
         estudiante: matricula && perfil.documento
           ? { nombre: estudiante.nombre, tipoDocumento: matricula.tipoDocumento ?? null, documento: perfil.documento, programa: matricula.programaNombre, nivel: nivelLegible(matricula.ciclo) }
           : null,
@@ -499,7 +526,9 @@ export class CartaPresentacionUseCase {
       estudianteNombre: nombre, estudianteDocumento: documento, periodoAcademico: d.periodoAcademico,
       modalidadCarta: d.modalidadCarta, empresaRazonSocial: d.empresaRazonSocial,
       generadaEn: d.generadaEn.toISOString(), generadaPor: d.generadaPor,
-      referencia: d.referencia, estado: d.estado, modalidad: d.modalidad,
+      referencia: d.referencia, estado: d.estado,
+      vigencia: vigenciaPorFecha(d.snapshot, new Date()), validaHasta: d.snapshot?.validaHastaTexto ?? null,
+      modalidad: d.modalidad,
       modalidadEtiqueta: d.snapshot?.modalidadEtiqueta ?? null,
       destinatario: d.snapshot?.destinatario.nombre ?? (d.empresaRazonSocial ?? DESTINATARIO_GENERICO),
       urlVerificacion: d.referencia ? this.urlVerificacion(d.referencia) : null,

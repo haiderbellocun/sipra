@@ -184,7 +184,6 @@ import { EtiquetaPipe } from '@shared/pipes/etiquetas.pipe';
               @if (practicas()[0]; as p) { <li><a [routerLink]="['/practicas', p.id]">Gestionar mi práctica<span class="meta">{{ p.periodoAcademico }}</span><span class="fl" aria-hidden="true">→</span></a></li> }
               <li><a routerLink="/arl">Solicitud de ARL<span class="meta"></span><span class="fl" aria-hidden="true">→</span></a></li>
               <li><a routerLink="/ayuda">Centro de ayuda<span class="meta"></span><span class="fl" aria-hidden="true">→</span></a></li>
-              <li><a routerLink="/pqrs">PQRS<span class="meta"></span><span class="fl" aria-hidden="true">→</span></a></li>
             </ul>
           } @else {
             <a routerLink="/arl" class="cta">Bandeja de solicitudes de ARL<span class="flecha" aria-hidden="true">→</span></a>

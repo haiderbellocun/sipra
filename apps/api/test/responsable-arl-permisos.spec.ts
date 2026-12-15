@@ -46,13 +46,14 @@ describe('Responsable de la ARL de la práctica · quién lo cambia después del
     await expect(caso.actualizarVacante('practica-1', { responsableArl: 'cun' }, actorDe(rol, { empresaId: 'empresa-a' }))).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it.each([Rol.ADMINISTRADOR, Rol.DIRECTOR])('G5 · %s NO modifica la práctica (no es bypass de negocio): 403', async (rol) => {
+  it('G5 · dirección NO modifica la práctica (supervisión, no operación): 403', async () => {
     const { caso, guardados } = montar({ responsableArlPractica: 'empresa' });
-    await expect(caso.actualizarVacante('practica-1', { responsableArl: 'cun' }, actorDe(rol))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(caso.actualizarVacante('practica-1', { responsableArl: 'cun' }, actorDe(Rol.DIRECTOR))).rejects.toBeInstanceOf(ForbiddenException);
     expect(guardados()).toBe(0);
   });
 
-  it.each([Rol.COORDINADOR, Rol.ANALISTA])('%s SÍ puede cambiarlo, y queda en auditoría con el valor anterior y el nuevo', async (rol) => {
+  // 0.68.0: administración modifica ampliamente la práctica (incluidos los datos del FUR), con la misma auditoría.
+  it.each([Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR])('%s SÍ puede cambiarlo, y queda en auditoría con el valor anterior y el nuevo', async (rol) => {
     const { caso, estado, auditorias } = montar({ responsableArlPractica: 'empresa' });
     const r = await caso.actualizarVacante('practica-1', { responsableArl: 'cun' }, actorDe(rol));
     expect(estado().responsableArlPractica).toBe('cun');

@@ -1,0 +1,64 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/geist.woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; font-family: "Nunito", sans-serif; color: var(--color-ink); }
+    .s5-etq { position: absolute; left: 150px; top: 120px; display: flex; align-items: center; gap: 14px; font: 800 30px "Nunito"; }
+    .s5-etq i { width: 14px; height: 14px; border-radius: 50%; background: var(--color-sun); display: block; }
+    .s5-card { position: absolute; left: 140px; top: 220px; width: 1020px; height: 700px; background: #fffdf8; border-radius: 34px; padding: 52px 56px;
+      box-shadow: 0 34px 70px -24px rgba(90, 60, 25, 0.35), 0 2px 8px rgba(90, 60, 25, 0.1); font-family: "Geist"; color: #0b1f26; }
+    .s5-mini { font: 600 28px "Geist"; letter-spacing: 0.04em; color: #45606e; text-transform: uppercase; }
+    .s5-card h3 { font: 700 42px "Geist"; margin: 12px 0 22px; }
+    .s5-fila { display: grid; grid-template-columns: 375px 1fr; align-items: center; padding: 22px 0; border-bottom: 2px solid rgba(7, 25, 35, 0.08); font: 500 28px "Geist"; }
+    .s5-fila > span:first-child { color: #45606e; font-size: 28px; }
+    .s5-chip { white-space: nowrap; display: inline-flex; align-items: center; gap: 10px; padding: 8px 20px; border-radius: 999px; font: 650 28px "Geist"; }
+    .s5-ok { background: rgba(10, 115, 102, 0.13); color: #0a5f55; }
+    .s5-ayuda { margin-top: 26px; padding: 20px 24px; border-radius: 18px; background: #f6efe3; font: 500 28px/1.4 "Geist"; color: #2c4752; }
+    .s5-botones { position: absolute; left: 56px; bottom: 50px; display: flex; gap: 18px; }
+    .s5-b { height: 76px; padding: 0 26px; border-radius: 14px; display: inline-flex; align-items: center; font: 700 28px "Geist"; border: 2px solid rgba(7, 25, 35, 0.5); color: #0b1f26; background: #fff; }
+    .s5-b.prim { background: #0a6e8f; color: #fff; border-color: transparent; }
+    .s5-b.rojo { color: #b8231f; border-color: rgba(184, 35, 31, 0.55); }
+    .s5-grande { position: absolute; left: 1190px; top: 380px; font: 900 104px/1.04 "Nunito"; letter-spacing: -0.02em; }
+    .s5-grande b { color: var(--color-accent-ink); font-weight: 900; display: block; }
+    .s5-sello { position: absolute; left: 1196px; top: 640px; display: flex; align-items: center; gap: 16px; padding: 18px 30px; border-radius: 999px; background: #0b2a3a;
+      color: #fff; font: 800 34px "Nunito"; }
+    .s5-sello svg { width: 34px; height: 34px; }
+    .s5-cursor { position: absolute; left: 0; top: 0; width: 56px; height: 56px; z-index: 5; }
+  </style>
+  <div id="root" data-composition-id="s5" data-width="1920" data-height="1080">
+    <div class="s5-etq" id="s5-etq"><i></i>Validar y decidir</div>
+    <div class="s5-card" id="s5-card">
+      <div class="s5-mini">Certificado de EPS · Estudiante Ejemplo 0412</div>
+      <h3>Revisión del certificado</h3>
+      <div class="s5-fila" id="s5-f1"><span>Vigencia del certificado</span><span><span class="s5-chip s5-ok">✓ Vigente</span></span></div>
+      <div class="s5-fila" id="s5-f2"><span>Recomendación del sistema</span><span><span class="s5-chip s5-ok">✓ Candidato: cumple los criterios</span></span></div>
+      <div class="s5-ayuda" id="s5-ayuda">La recomendación es una ayuda, no una decisión automática: la decisión es suya.</div>
+      <div class="s5-botones" id="s5-botones"><div class="s5-b prim" id="s5-aprobar">Aprobar</div><div class="s5-b">Devolver al estudiante</div><div class="s5-b rojo">Rechazar</div></div>
+    </div>
+    <div class="s5-grande" id="s5-grande">La decisión<b>es tuya.</b></div>
+    <div class="s5-sello" id="s5-sello"><svg viewBox="0 0 24 24" fill="none" stroke="#3fd6c0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>Aprobado por una persona</div>
+    <svg class="s5-cursor" id="s5-cursor" viewBox="0 0 24 24"><path d="M4 2 L4 20 L9 15.5 L12.5 22.5 L15.5 21 L12 14 L19 14 Z" fill="#0b1f26" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#s5-etq", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.6, ease: "back.out(1.6)" }, 0.1);
+      tl.fromTo("#s5-card", { opacity: 0, y: 70, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.8, ease: "back.out(1.4)" }, 0.05);
+      // «Te dice si está vigente» → «te da una recomendación»
+      tl.fromTo("#s5-f1", { opacity: 0, x: 40 }, { opacity: 1, x: 0, duration: 0.5, ease: "back.out(1.8)" }, 0.75);
+      tl.fromTo("#s5-f2", { opacity: 0, x: 40 }, { opacity: 1, x: 0, duration: 0.5, ease: "back.out(1.8)" }, 1.85);
+      tl.fromTo("#s5-ayuda", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 2.9);
+      tl.fromTo("#s5-botones", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.5, ease: "back.out(1.6)" }, 3.2);
+      // «la decisión final siempre es tuya»
+      tl.fromTo("#s5-grande", { opacity: 0, y: 50, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.7, ease: "back.out(1.7)" }, 4.3);
+      tl.fromTo("#s5-cursor", { opacity: 0, x: 900, y: 1040 }, { opacity: 1, x: 328, y: 846, duration: 0.9, ease: "power2.inOut" }, 4.6);
+      tl.to("#s5-cursor", { scale: 0.85, duration: 0.08 }, 5.55);
+      tl.to("#s5-cursor", { scale: 1, duration: 0.2, ease: "back.out(2)" }, 5.63);
+      tl.to("#s5-aprobar", { scale: 0.95, duration: 0.08 }, 5.55);
+      tl.to("#s5-aprobar", { scale: 1, duration: 0.35, ease: "back.out(2.4)" }, 5.63);
+      tl.to("#s5-aprobar", { backgroundColor: "#0a7366", duration: 0.25 }, 5.6);
+      tl.fromTo("#s5-sello", { opacity: 0, y: 24, scale: 0.85 }, { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "back.out(2)" }, 5.75);
+      tl.to(["#s5-card", "#s5-grande", "#s5-sello", "#s5-cursor", "#s5-etq"], { opacity: 0, y: -40, duration: 0.3, ease: "power3.in", stagger: 0.03 }, 7.05);
+      window.__timelines["s5"] = tl;
+    })();
+  </script>
+</template>

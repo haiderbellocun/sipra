@@ -70,8 +70,8 @@ revisión humana.
 | Auditoría inmutable | `UPDATE` y `DELETE` rechazados por el motor, incluso ante SQL directo |
 | Aislamiento entre empresas | 10 pruebas automatizadas; condición de despliegue |
 | Formulario Único de Registro | Un registro vigente por estudiante y periodo; modalidad y fechas fijas; ventana del periodo; sin fines de semana; correo con los documentos por momento |
-| Carta de presentación | PDF idéntico en cada reimpresión; ventana de un mes antes del periodo al cierre del FUR |
-| Bitácora y cierre | El proceso cierra solo cuando concurren el 100 % aprobado, «Evalúa tu proceso» y la calificación; 3,0 aprueba |
+| Carta de presentación | PDF idéntico en cada reimpresión; se expide sin plazo y es válida hasta la fecha límite de registro del periodo (después, «No vigente») |
+| Bitácora y cierre | El proceso cierra cuando concurren el 100 % aprobado y la calificación; «Evalúa tu proceso» es opcional (0.68.0); 3,0 aprueba; administración puede hacer un cierre excepcional con motivo |
 | Solicitud de ARL | Validación automática del manual del portal con recomendación; el auxiliar decide; el certificado queda en el expediente |
 | Reportes del SGP | Prácticas, bitácoras (cuatro tipos) y cartas en Excel con las columnas del manual; el libro generado se abre en la prueba |
 
@@ -355,8 +355,8 @@ al SPE. El resto es operación interna.
 | Ver expedientes de su escuela | — | ✓ | ✓ | ✓ | ✓ | — | ✓ |
 | Ver expedientes de sus practicantes | — | — | — | — | — | ✓ | — |
 | Registrar la práctica (FUR) | ✓ | — | ✓ (administrativo) | — | ✓ | — | — |
-| Emitir carta de presentación digital (PDF con referencia y QR) | ✓ (la suya, en ventana) | ✓ (su alcance) | ✓ (coordinador y analista, su alcance) | ✓ | consulta | — | — |
-| Modificar la práctica registrada (vacante, remuneración, responsable ARL, modalidad; G5) | — | — | ✓ (coordinador y analista) | — | — | — | — |
+| Emitir carta de presentación digital (PDF con referencia y QR) | ✓ (la suya, sin plazo) | ✓ (su alcance) | ✓ (coordinador y analista, su alcance) | ✓ | consulta | — | — |
+| Modificar la práctica registrada (vacante, remuneración, responsable ARL, modalidad; G5) | — | fechas (asignado) | ✓ (coordinador y analista) | — | ✓ + edición amplia (0.68.0) | — | — |
 | Cargar documentos | ✓ | ✓ | ✓ | — | ✓ | — | — |
 | Decidir sobre documentos | — | ✓ | ✓ | solo `certificado_eps` | ✓ | — | — |
 | Operar la validación de EPS (evidencia, reserva, consulta ADRES asistida) | resultado reducido | — | ✓ | ✓ | ✓ | — | — |
@@ -367,7 +367,8 @@ al SPE. El resto es operación interna.
 | Decidir solicitud de ARL | — | ✓ | ✓ | ✓ | ✓ | — | — |
 | Remitir certificado de ARL | — | — | ✓ | ✓ | ✓ | — | — |
 | Ver puntaje y banderas internas | — | ✓ | ✓ | — | ✓ | — | — |
-| Cambiar el estado de la práctica (estado operativo; G5) | — | — | ✓ (coordinador y analista) | — | — | — | — |
+| Cambiar el estado de la práctica (estado operativo; G5) | — | ✓ asignado (sin Anulado ni retroceso) | ✓ (coordinador y analista) | — | ✓ + retroceso y cierre excepcional | — | — |
+| Consultar el historial de cambios de la práctica (solo lectura, 0.68.0) | — | ✓ (asignado) | ✓ | — | ✓ | — | — |
 | Registrar afiliación a ARL | — | — | ✓ | ✓ | ✓ | — | — |
 | Asignar docente facilitador (manual) y distribuir estudiantes por periodo (G6) | — | — | ✓ (coordinador y analista) | — | — | — | — |
 | Sincronizar docentes desde SINU (sin cambios en G6) | — | — | ✓ (área) | — | ✓ | — | — |
@@ -376,6 +377,36 @@ al SPE. El resto es operación interna.
 | Habilitar empresas | — | — | — | — | ✓ | — | — |
 | Publicar vacantes | — | — | — | — | ✓ | ✓ | ✓ |
 | Consultar la auditoría | — | — | — | — | ✓ | — | — |
+
+**Gobierno ampliado de la práctica (0.68.0, validación con usuarios).** Matriz en `rol.vo.ts`; la API autoriza
+**por campo** (403 si se pide un campo no permitido, nunca se ignora en silencio) y por destino:
+
+| Acción | Docente facilitador (solo prácticas asignadas) | Coordinador y analista | Administrador |
+|---|:--:|:--:|:--:|
+| Corregir fechas de inicio y fin | ✓ | ✓ | ✓ |
+| Vacante/FUR, remuneración, responsable ARL, modalidad | — | ✓ | ✓ |
+| Periodo, empresa (razón social y NIT), docente, horas, nota | — | — | ✓ |
+| Estados En práctica, Reprobado, Cerrado | ✓ | ✓ | ✓ |
+| Anulado | — | ✓ | ✓ |
+| Retroceso a «Inscrito» (desde En práctica, Reprobado o Cerrado; nunca desde Anulado) | — | — | ✓ |
+| Cierre excepcional sin el 100 % documental | — | — | ✓ |
+| Corregir una práctica ya terminada (fechas, periodo, empresa, docente, horas, nota) | — | — | ✓ |
+
+Integridad que nadie omite: fin ≥ inicio; con la práctica en curso, el inicio sigue siendo posterior a la afiliación ARL
+(compuerta en dominio y `CHECK`); la modalidad debe estar ofertada en el periodo y, si lo exige, las fechas dentro de él; el
+periodo debe existir y no duplicar el registro del estudiante (409); el docente debe ser docente facilitador con la escuela
+en su alcance; la nota va de 0,0 a 5,0 y debe ser coherente con el estado («Cerrado» ≥ 3,0, «Reprobado» < 3,0); con la
+práctica terminada, la vacante y la modalidad exigen retrocederla antes. El NIT se vincula a la empresa habilitada que
+coincida. Las obligaciones abiertas que dependen de las fechas se reprograman (ARL = inicio − 1, plaza = inicio,
+certificación = fin + 30); las cumplidas no se tocan. La asignación manual de G6 sigue siendo de coordinación y analista;
+administración cambia el docente con la edición amplia.
+
+**Trazabilidad.** Cada cambio guarda en `auditoria` (inmutable) actor, rol, fecha, motivo y `cambios` `{ campo: { de, a } }`.
+Los datos personales (jefe inmediato: nombre, correo y teléfono; salario) se registran solo como `{ datoPersonal: true }`,
+sin valor. La nota se registra en claro (dato académico). `GET /api/v1/practicas/:id/historial` proyecta esa auditoría en
+solo lectura (usuario, rol, fecha y hora, campo, anterior, nuevo, motivo, y marcas de retroceso o cierre excepcional); enmascara
+también los datos personales de registros anteriores a 0.68.0 y omite las consultas. No hay ruta para editarlo ni borrarlo.
+Pestaña «Historial» en el expediente.
 
 **Gobierno y operación (G1, corregido en 0.39.1).** La columna «Coordinador»
 vale para **coordinador y analista** (operación de prácticas). El **director no
@@ -387,7 +418,7 @@ y no hereda las escrituras operativas.
 | Gestionar periodos (crear, habilitar/deshabilitar) | ✓ | ✓ | — | — |
 | Gestionar usuarios administrativos | ✓ todos | ✓ solo operativos¹ | — | — |
 | Ver la institución (prácticas, expedientes, documentos, bitácora, reportes, cumplimiento) | ✓ | ✓ lectura | según `escuelas`² | según `escuelas`² |
-| Modificar la práctica y cambiar su estado operativo (G5, 0.43.0) | — | — | ✓ | ✓ |
+| Modificar la práctica y cambiar su estado operativo (G5, 0.43.0; ampliado en 0.68.0) | ✓ amplia | — | ✓ | ✓ |
 | Distribuir estudiantes entre docentes facilitadores y asignar docente manualmente (G6, 0.44.0) | — | — | ✓ | ✓ |
 | Decidir documentos | ✓ | — | ✓ | ✓ |
 | Operar y supervisar Mesas (EPS, RUT, Cámara, Actas, Validación Documental) | ✓ | — | ✓ | ✓ |
@@ -4263,9 +4294,12 @@ y sobre eso se decide qué cambiar.
 - **Ventanas del periodo.** El estudiante registra y genera la carta solo en su
   ventana; coordinación puede registrar en periodos cerrados solo si el
   parámetro `registro.coordinacion_periodos_cerrados` lo permite.
-- **Cierre por concurrencia de tres condiciones.** 100 % de documentos
-  aprobados, «Evalúa tu proceso» respondido y calificación registrada. Se
-  comprueba cada vez que una condición cambia; no hay botón que lo fuerce. La
+- **Cierre por concurrencia de condiciones.** 100 % de documentos aprobados y
+  calificación registrada. Desde 0.68.0 «Evalúa tu proceso» sigue habilitado
+  (también con la práctica cerrada, una sola vez) pero **no es requisito**. Se
+  comprueba cada vez que una condición cambia. La única excepción es el **cierre
+  excepcional** de administración (motivo obligatorio, práctica en curso con nota
+  aprobatoria), que queda marcado en la auditoría con los requisitos omitidos. La
   base exige nota y fecha de cierre en toda práctica cerrada o reprobada.
 - **Calificación de 0,0 a 5,0 con un decimal; aprueba desde 3,0.** Solo con el
   100 % aprobado y solo por el docente asignado o coordinación. Es una regla
@@ -4895,6 +4929,43 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.68.1 — 15 de diciembre de 2026
+
+Importación masiva de usuarios administrativos por CLI (`herramientas/importar-usuarios.ts`,
+`npm run usuarios:importar --workspace=@sipra/api -- --archivo <csv> --actor <correo-admin> [--aplicar]`). Se eligió
+una herramienta one-shot en lugar de un endpoint para no agregar superficie a la API. Cada fila se valida con
+`CrearUsuarioDto` y se crea con `GestionarUsuariosUseCase.crear`: correo institucional, roles (G1), duplicados y el
+evento `USUARIO_CREADO` en la auditoría, firmado por el administrador de `--actor` (`agente_usuario =
+herramienta:importar-usuarios`). Sin `--aplicar` es un ensayo. Idempotente: correo existente ⇒ «ya existente»;
+documento de otro usuario ⇒ «omitido». Fija activo = true, permiso = escritura, escuelas = []; mapea `tutor` al rol
+`tutor` («Docente facilitador»). La salida no contiene correos, nombres ni documentos. Sin migraciones.
+
+### 0.68.0 — 14 de diciembre de 2026
+
+Ajustes de la validación con usuarios (bloques A–F). Sin migraciones: `auditoria.accion` es `varchar` y los `CHECK`
+vigentes cubren las reglas.
+
+- **A · Menú.** Se retiraron «Empresas», «Bolsa de empleo» (se usa SISE) y PQRS (se usa Camiticket) del menú, de las rutas
+  y de los enlaces; las carpetas de esas features se conservan. Ayuda remite a Camiticket.
+- **B · Señal de acompañamiento** (`acompanamiento.domain-service.ts`). Se eliminó «empresa sin responder» para todos los
+  perfiles (su cálculo era incorrecto). Una práctica terminada siempre está «al día». Nuevo disparador de atención: ningún
+  documento cargado con inicio en 15 días o menos (o ya pasado). El riesgo por 0/0 documentos exige práctica activa con la
+  fecha de fin ya pasada. El listado muestra los motivos y una explicación «¿Cómo se calcula la señal?».
+- **C · «Evalúa tu proceso»** sigue habilitado, incluso con la práctica cerrada (una vez), pero ya no es requisito de cierre.
+- **D · Carta de presentación.** Se expide sin plazo. Es válida hasta la fecha límite de registro FUR del periodo
+  (`cronograma().limiteRegistro`, fin del día en Colombia), que aparece en el texto de la carta y en el snapshot
+  (`validaHasta`). Vencida, la consulta pública y la verificación la muestran «No vigente» pero sigue consultable y
+  descargable; «reemplazada» o «anulada» prevalecen.
+- **E · Gobierno ampliado** (§5): docente asignado (fechas y estados), administración (edición amplia, retroceso a «Inscrito»
+  con motivo, cierre excepcional con motivo). Nuevos métodos de dominio `retrocederAInscrita`, `corregirFechas`,
+  `cambiarPeriodo`, `cambiarEmpresa`, `corregirNota` y `Obligacion.reprogramar`. Datos personales enmascarados en la
+  auditoría. Web: el editor muestra cada grupo de campos según `gobierno.permisos` y el diálogo de estado ofrece el cierre
+  excepcional con confirmación explícita.
+- **F · Historial** de solo lectura (`GET /practicas/:id/historial` y pestaña en el expediente).
+- **Pruebas:** nuevas `acompanamiento-senal.spec.ts` y `gobierno-practica-ampliado.spec.ts`. Se actualizaron
+  `bitacora-y-cierre`, `carta-presentacion-digital`, `gobierno-practica-g5`, `roles-gobierno` y `autorizacion-rutas`, y en web
+  `shell-navegacion`, `carta-presentacion`, `gobierno-practica-g5` y `expediente-v3`.
 
 ### 0.67.1 — 9 de diciembre de 2026
 

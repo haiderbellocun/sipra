@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import {
-  CartaPresentacionUseCase, MENSAJE_FALTA_ARL, MENSAJE_VENTANA_CERRADA, SolicitudCarta,
+  CartaPresentacionUseCase, MENSAJE_FALTA_ARL, SolicitudCarta,
 } from '../src/application/use-cases/practicas/carta-presentacion.use-case';
 import { AccionAuditada, RegistroAuditoria } from '../src/domain/entities/auditoria.entity';
 import { CartaPresentacion, DatosCarta } from '../src/domain/entities/carta-presentacion.entity';
@@ -12,7 +12,7 @@ import { DatosPractica, EstadoPractica, Practica } from '../src/domain/entities/
 import { MatriculaSinu } from '../src/domain/ports/out/servicios-externos.port';
 import {
   DESTINATARIO_GENERICO, PATRON_REFERENCIA, SnapshotCarta, construirReferencia, enmascararDocumento, fechaColombia,
-  fraseVigencia, nombreArchivoCarta, parrafoArl, redactarCarta,
+  fraseVigencia, nombreArchivoCarta, parrafoArl, parrafoValidez, redactarCarta, vigenciaPorFecha,
 } from '../src/domain/services/carta-presentacion.plantilla';
 import { CartaPdfAdapter, qrPng } from '../src/infrastructure/adapters/pdf/carta-pdf.adapter';
 import { GoneException, HttpException } from '@nestjs/common';
@@ -170,7 +170,7 @@ const matricula = (o: Partial<MatriculaSinu> = {}): MatriculaSinu => ({
 });
 
 const SECRETO_PRUEBAS = 'secreto-sintetico-de-pruebas-0123456789abcdef';
-function montar(o: { practicas?: Partial<DatosPractica>[]; ventana?: boolean; sinMatricula?: boolean; generadorReal?: boolean } = {}) {
+function montar(o: { practicas?: Partial<DatosPractica>[]; ventana?: boolean; limiteRegistro?: Date | null; sinMatricula?: boolean; generadorReal?: boolean } = {}) {
   const filas = new Map<string, DatosCarta>();
   const archivos = new Map<string, Buffer>();
   const auditoria: RegistroAuditoria[] = [];
@@ -193,7 +193,7 @@ function montar(o: { practicas?: Partial<DatosPractica>[]; ventana?: boolean; si
       },
     } as never,
     { listar: () => Promise.resolve(practicas) } as never,
-    { buscarPorCodigo: (c: string) => Promise.resolve(c === '2026-2' ? { codigo: '2026-2', ventanaAbierta: () => o.ventana ?? true, modalidadHabilitada: (m: string) => m !== String(ModalidadPractica.ESTADO_JOVEN) } : null) } as never,
+    { buscarPorCodigo: (c: string) => Promise.resolve(c === '2026-2' ? { codigo: '2026-2', ventanaAbierta: () => o.ventana ?? true, cronograma: () => ({ limiteRegistro: o.limiteRegistro === undefined ? new Date('2099-03-31T00:00:00.000Z') : o.limiteRegistro }), modalidadHabilitada: (m: string) => m !== String(ModalidadPractica.ESTADO_JOVEN) } : null) } as never,
     {
       buscarPorId: (id: string) => Promise.resolve(id === 'est-1' ? estudiante : null),
       buscarPorDocumento: (doc: string) => Promise.resolve(doc === '1000000001' ? estudiante : null),
@@ -266,16 +266,29 @@ describe('Carta · flujo del estudiante', () => {
     const v = await m.caso.previsualizar({ periodoAcademico: '2026-2', practicaId: 'p-1', destinatario: 'empresa' }, estudiante);
     expect(v.puedeGenerar).toBe(false);
   });
-  it('ventana cerrada: «Generación de carta no disponible para este período.»; las emitidas se siguen descargando', async () => {
-    const abierta = montar();
-    const r = await abierta.caso.generar(generica, estudiante);
+  it('expedición SIN fecha límite: con la ventana de carta cerrada el estudiante la genera igual', async () => {
     const m = montar({ ventana: false });
-    for (const [k, v] of abierta.filas) m.filas.set(k, v);
-    for (const [k, v] of abierta.archivos) m.archivos.set(k, v);
     const v = await m.caso.previsualizar(generica, estudiante);
-    expect(v.bloqueos).toContain(MENSAJE_VENTANA_CERRADA);
-    await expect(m.caso.generar(generica, estudiante)).rejects.toThrow(MENSAJE_VENTANA_CERRADA);
+    expect(v.bloqueos).toEqual([]);
+    expect(v.puedeGenerar).toBe(true);
+    const r = await m.caso.generar(generica, estudiante);
     await expect(m.caso.pdf(r.id, estudiante)).resolves.toMatchObject({ nombreArchivo: expect.stringMatching(/^Carta_presentacion_1000000001_\d{4}-\d{2}-\d{2}\.pdf$/) });
+  });
+  it('la carta dice que es válida hasta la fecha límite de registro del periodo y la guarda en el snapshot', async () => {
+    const m = montar({ limiteRegistro: new Date('2099-03-31T00:00:00.000Z') });
+    const v = await m.caso.previsualizar(generica, estudiante);
+    expect(v.validaHasta).toBe('martes 31 de marzo de 2099');
+    expect(v.documento!.parrafos).toContain('Esta carta es válida hasta el martes 31 de marzo de 2099, fecha límite de registro de prácticas del periodo académico 2026-2.');
+    const r = await m.caso.generar(generica, estudiante);
+    expect(m.filas.get(r.id)!.snapshot).toMatchObject({ validaHasta: '2099-03-31', validaHastaTexto: 'martes 31 de marzo de 2099' });
+    expect(r).toMatchObject({ vigencia: 'vigente', validaHasta: 'martes 31 de marzo de 2099' });
+  });
+  it('periodo sin fecha límite de registro: la carta nombra el límite sin inventar la fecha y avisa al personal', async () => {
+    const m = montar({ limiteRegistro: null });
+    const v = await m.caso.previsualizar({ ...generica, estudianteDocumento: '1000000001' }, actorDe(Rol.COORDINADOR));
+    expect(v.validaHasta).toBeNull();
+    expect(v.documento!.parrafos).toContain('Esta carta es válida hasta la fecha límite de registro de prácticas del periodo académico 2026-2.');
+    expect(v.advertencias.join(' ')).toMatch(/no tiene fecha límite de registro/);
   });
   it('sin matrícula en SINU: no se expide (sin programa ni nivel no hay carta)', async () => {
     const v = await montar({ sinMatricula: true }).caso.previsualizar(generica, estudiante);
@@ -324,6 +337,7 @@ describe('Carta · emisión inmutable, versionado y verificación', () => {
     expect(v).toEqual({
       encontrada: true, referencia: r.referencia, estado: 'vigente', estudiante: 'Estudiante Sintético Uno', documento: '••••••0001',
       programa: 'Técnica profesional en registro de procesos productivos', nivel: 'TÉCNICO', modalidad: 'Monitoría', fechaExpedicion: expect.any(String),
+      validaHasta: 'martes 31 de marzo de 2099',
     });
     expect(Object.keys(v)).not.toEqual(expect.arrayContaining(['practicaId', 'escuelaId', 'correo', 'firmante']));
     await expect(m.caso.verificar('AAAAA-AAAAA')).resolves.toEqual({ encontrada: false });
@@ -405,7 +419,7 @@ describe('Carta pública · consulta por identificación', () => {
       referencia: r.referencia, estado: 'vigente', estudiante: 'Estudiante Sintético Uno', programa: 'Técnica profesional en registro de procesos productivos',
       nivel: 'TÉCNICO', modalidad: 'Monitoría', destinatario: 'A QUIEN CORRESPONDA',
     });
-    expect(Object.keys(c.cartas[0]).sort()).toEqual(['destinatario', 'estado', 'estudiante', 'fechaExpedicion', 'modalidad', 'nivel', 'programa', 'referencia', 'tokenDescarga']);
+    expect(Object.keys(c.cartas[0]).sort()).toEqual(['destinatario', 'estado', 'estudiante', 'fechaExpedicion', 'modalidad', 'nivel', 'programa', 'referencia', 'tokenDescarga', 'validaHasta']);
     expect(JSON.stringify(c)).not.toMatch(/pdfSha256|generadaPor|rutaArchivo|est-1|practicaId|1000000001/);
   });
   it('normaliza espacios y puntos, pero exige coincidencia EXACTA (sin búsquedas parciales)', async () => {
@@ -536,5 +550,35 @@ describe('Carta pública · límite de solicitudes', () => {
     expect(() => l.exigir('descarga', '4.4.4.4', t0)).toThrow(HttpException);
     for (let i = 0; i < 60; i++) l.exigir('verificacion', '4.4.4.4', t0);
     expect(() => l.exigir('verificacion', '4.4.4.4', t0)).toThrow(HttpException);
+  });
+});
+
+describe('Carta · vigencia por fecha límite de registro', () => {
+  it('vence al terminar el día límite (Colombia); sin fecha en el snapshot no vence', () => {
+    expect(vigenciaPorFecha({ validaHasta: '2027-03-31' }, new Date('2027-04-01T04:59:00.000Z'))).toBe('vigente'); // 23:59 del 31 en Colombia
+    expect(vigenciaPorFecha({ validaHasta: '2027-03-31' }, new Date('2027-04-01T05:00:00.000Z'))).toBe('no_vigente');
+    expect(vigenciaPorFecha({ validaHasta: null }, new Date('2099-01-01T00:00:00.000Z'))).toBe('vigente');
+    expect(vigenciaPorFecha({}, new Date('2099-01-01T00:00:00.000Z'))).toBe('vigente');
+    expect(parrafoValidez({ periodoAcademico: '2026-2', validaHastaTexto: 'martes 31 de marzo de 2026' })).toMatch(/válida hasta el martes 31 de marzo de 2026/);
+  });
+
+  it('pasada la fecha límite: la consulta pública la sigue mostrando, marcada «no_vigente»; la verificación también', async () => {
+    const m = montar({ limiteRegistro: new Date('2026-01-31T00:00:00.000Z') });
+    const r = await m.caso.generar(generica, estudiante);
+    const c = await m.caso.consultarPublica('1000000001', PUBLICO);
+    expect(c.mensaje).toBeNull();
+    expect(c.cartas).toHaveLength(1);
+    expect(c.cartas[0]).toMatchObject({ referencia: r.referencia, estado: 'no_vigente', validaHasta: 'sábado 31 de enero de 2026' });
+    await expect(m.caso.verificar(r.referencia!)).resolves.toMatchObject({ estado: 'no_vigente', validaHasta: 'sábado 31 de enero de 2026' });
+    expect(r.vigencia).toBe('no_vigente');
+    // El PDF sigue disponible: declara su propia fecha límite.
+    await expect(m.caso.descargarPublica(c.cartas[0].tokenDescarga, PUBLICO)).resolves.toMatchObject({ contenido: expect.any(Buffer) });
+  });
+
+  it('anulada o reemplazada prevalece sobre la vigencia por fecha en la verificación', async () => {
+    const m = montar({ limiteRegistro: new Date('2026-01-31T00:00:00.000Z') });
+    const a = await m.caso.generar(generica, estudiante);
+    await m.caso.generar(generica, estudiante);
+    await expect(m.caso.verificar(a.referencia!)).resolves.toMatchObject({ estado: 'reemplazada' });
   });
 });

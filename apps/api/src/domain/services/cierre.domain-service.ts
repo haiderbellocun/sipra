@@ -1,10 +1,13 @@
 import { EstadoPractica, NOTA_MINIMA_APROBACION, Practica } from '../entities/practica.entity';
 
 /**
- * Condiciones de cierre del SGP. El manual las enumera: el 100 % de los
- * documentos aprobados, el estudiante respondió «Evalúa tu proceso» y el
- * docente asignó la calificación. Cuando las tres se cumplen la práctica pasa
- * de «En práctica» a «Cerrado» (o a «Reprueba» si la nota no alcanza 3,0).
+ * Condiciones de cierre: el 100 % de los documentos aprobados y la calificación
+ * del docente. Cuando ambas se cumplen la práctica pasa de «En práctica» a
+ * «Cerrado» (o a «Reprueba» si la nota no alcanza 3,0).
+ *
+ * «Evalúa tu proceso» sigue habilitada y se informa (`evaluaTuProceso`), pero
+ * desde la validación con usuarios (dic. 2026) NO es obligatoria para cerrar:
+ * no figura en `faltantes` ni condiciona `puedeCerrar`.
  */
 export interface CondicionesCierre {
   porcentajeAprobado: number;
@@ -14,6 +17,7 @@ export interface CondicionesCierre {
 
 export interface EstadoCierre {
   documentosAprobados: boolean;
+  /** Informativo: el estudiante respondió «Evalúa tu proceso». No condiciona el cierre. */
   evaluaTuProceso: boolean;
   calificacion: boolean;
   enPractica: boolean;
@@ -38,7 +42,6 @@ export class CierreDomainService {
     if (!documentosAprobados) {
       faltantes.push(`Documentos aprobados: ${condiciones.porcentajeAprobado} % de 100 %`);
     }
-    if (!evaluaTuProceso) faltantes.push('El estudiante no ha respondido «Evalúa tu proceso»');
     if (!calificacion) faltantes.push('El docente no ha registrado la calificación');
 
     const puedeCerrar = faltantes.length === 0;

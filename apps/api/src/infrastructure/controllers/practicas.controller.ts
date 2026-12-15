@@ -5,7 +5,7 @@ import {
   ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags,
 } from '@nestjs/swagger';
 import {
-  AsignarTutorDto, CambiarEstadoOperativoDto, CrearPracticaDto, ModificarPracticaDto, PracticaRespuestaDto, RegistrarArlDto,
+  AsignarTutorDto, CambiarEstadoOperativoDto, CrearPracticaDto, EntradaHistorialDto, ModificarPracticaDto, PracticaRespuestaDto, RegistrarArlDto,
   RegistrarHorasDto, RegistrarPracticaDto, TransicionPracticaDto,
 } from '../../application/dtos/practica.dto';
 import {
@@ -148,15 +148,16 @@ export class PracticasController {
   }
 
   @Patch(':id/datos')
-  @Roles(Rol.COORDINADOR, Rol.ANALISTA)
+  @Roles(Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR, Rol.TUTOR)
   @ApiOperation({
-    summary: 'G5 · Modificar una práctica registrada (coordinación y analista)',
+    summary: 'G5 · Modificar una práctica registrada (permiso por campo)',
     description:
-      'Única edición posterior al registro. Lista cerrada de campos (vacante, remuneración, responsable de la ARL y modalidad), ' +
-      'justificación obligatoria y control optimista con `actualizadaEn` (409 si la práctica cambió). Un solo evento de ' +
-      'auditoría con los cambios (de → a). El cambio de modalidad reconcilia las obligaciones sin borrar nada y no infiere el ' +
-      'responsable de la ARL. Con un acta de iniciación cargada, la comparación se recalcula o queda constancia. ' +
-      'Administración y dirección NO modifican prácticas.',
+      'Única edición posterior al registro, con permiso POR CAMPO: el docente facilitador (sus prácticas asignadas) corrige ' +
+      'fechas; coordinación y analista, además vacante/FUR, remuneración, responsable de la ARL y modalidad; administración, ' +
+      'además periodo, empresa, docente, horas y nota. Un campo no permitido ⇒ 403. Justificación obligatoria y control ' +
+      'optimista con `actualizadaEn` (409). Un solo evento de auditoría inmutable con los cambios (de → a; los datos personales ' +
+      'solo como «modificado»). Reglas de integridad para todos: periodo existente y sin registro duplicado, modalidad ofertada, ' +
+      'fechas coherentes y dentro del periodo si la modalidad lo exige, compuerta ARL, docente válido y nota coherente con el estado.',
   })
   @ApiResponse({ status: 200, type: PracticaRespuestaDto })
   @ApiResponse({ status: 409, description: 'La práctica cambió mientras se editaba' })
@@ -169,12 +170,14 @@ export class PracticasController {
   }
 
   @Patch(':id/estado-operativo')
-  @Roles(Rol.COORDINADOR, Rol.ANALISTA)
+  @Roles(Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR, Rol.TUTOR)
   @ApiOperation({
     summary: 'G5 · Cambiar el estado operativo (Inscrito, En práctica, Anulado, Reprobado, Cerrado)',
     description:
-      'Solo coordinación y analista, con justificación. Sin atajos: usa la máquina de estados (responsable y compuerta ARL, ' +
-      'obligaciones) y, para «Cerrado», el flujo de cierre (condiciones y nota aprobatoria). «Inscrito» no admite retroceso.',
+      'Con justificación. Docente facilitador (sus prácticas): En práctica, Reprobado, Cerrado. Coordinación y analista: además ' +
+      'Anulado. Administración: además el retroceso a «Inscrito» desde En práctica, Reprobado o Cerrado, y el cierre ' +
+      'EXCEPCIONAL (`cierreExcepcional: true`) sin el 100 % documental, con práctica en curso y nota aprobatoria. Sin atajos: ' +
+      'la máquina de estados, la compuerta ARL y el responsable de la ARL aplican a todos. Auditado.',
   })
   @ApiResponse({ status: 200, type: PracticaRespuestaDto })
   @ApiResponse({ status: 400, description: 'Destino bloqueado, con el motivo en lenguaje operativo' })
@@ -184,6 +187,23 @@ export class PracticasController {
     @ActorActual() actor: Actor,
   ): Promise<PracticaRespuestaDto> {
     return this.gestionar.cambiarEstadoOperativo(id, dto, actor);
+  }
+
+  @Get(':id/historial')
+  @Roles(Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR, Rol.DIRECTOR, Rol.TUTOR)
+  @ApiOperation({
+    summary: 'Historial de cambios de la práctica (solo lectura)',
+    description:
+      'Proyección de la auditoría inmutable: usuario, rol, fecha y hora, campo, valor anterior, valor nuevo y motivo de cada ' +
+      'cambio relevante (registro, datos, fechas, estado, retroceso, cierre —incluido el excepcional—, docente). Los datos ' +
+      'personales se informan como modificados, sin valor. No existe edición ni borrado. El docente, solo en sus prácticas.',
+  })
+  @ApiResponse({ status: 200, type: [EntradaHistorialDto] })
+  historial(
+    @Param('id', ParseUUIDPipe) id: string,
+    @ActorActual() actor: Actor,
+  ): Promise<EntradaHistorialDto[]> {
+    return this.gestionar.historial(id, actor);
   }
 
   @Get(':id')

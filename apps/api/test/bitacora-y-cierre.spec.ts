@@ -119,12 +119,19 @@ describe('Calificación y cierre en la práctica', () => {
     expect(sinNada.puedeCerrar).toBe(false);
     expect(sinNada.faltantes).toEqual([
       'Documentos aprobados: 60 % de 100 %',
-      'El estudiante no ha respondido «Evalúa tu proceso»',
       'El docente no ha registrado la calificación',
     ]);
     const listo = servicio.evaluar(practicaBase(), { porcentajeAprobado: 100, evaluaTuProcesoRespondido: true, nota: 2.5 });
     expect(listo.puedeCerrar).toBe(true);
     expect(listo.resultado).toBe(EstadoPractica.REPROBADA);
+  });
+
+  it('«Evalúa tu proceso» NO es requisito de cierre: solo se informa', () => {
+    const servicio = new CierreDomainService();
+    const sinEvalua = servicio.evaluar(practicaBase(), { porcentajeAprobado: 100, evaluaTuProcesoRespondido: false, nota: 4 });
+    expect(sinEvalua.puedeCerrar).toBe(true);
+    expect(sinEvalua.evaluaTuProceso).toBe(false);
+    expect(sinEvalua.faltantes.join(' ')).not.toMatch(/Evalúa tu proceso/);
   });
 });
 
@@ -227,21 +234,33 @@ describe('BitacoraUseCase', () => {
       .rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('calificar sin «Evalúa tu proceso» guarda la nota y deja el proceso abierto', async () => {
-    const { caso, practica, notificaciones } = armar();
+  it('calificar sin «Evalúa tu proceso» cierra el proceso (la evaluación es opcional) y luego aún se puede responder', async () => {
+    const { caso, practica, notificaciones, entradas } = armar();
     await caso.escribir('p1', { tipo: TipoEntradaBitacora.CALIFICACION_DOCENTE, calificacion: { nota: 4.2 } }, actorDocente, HOY);
     expect(practica().nota).toBe(4.2);
-    expect(practica().estado).toBe(EstadoPractica.ACTIVA);
-    const cierre = await caso.estadoCierre('p1', actorDocente);
-    expect(cierre.puedeCerrar).toBe(false);
-    expect(cierre.faltantes).toEqual(['El estudiante no ha respondido «Evalúa tu proceso»']);
-    expect(notificaciones.some((n) => n.evento === EventoNotificable.PROCESO_CERRADO)).toBe(false);
+    expect(practica().estado).toBe(EstadoPractica.CERTIFICADA);
+    expect(notificaciones.some((n) => n.evento === EventoNotificable.PROCESO_CERRADO)).toBe(true);
+    const cierre = await caso.estadoCierre('p1', actorEstudiante);
+    expect(cierre.evaluaTuProceso).toBe(false);
+
+    await caso.escribir('p1', evalua(), actorEstudiante, HOY);
+    expect(entradas.at(-1)?.tipo).toBe(TipoEntradaBitacora.EVALUA_TU_PROCESO);
+    expect(practica().estado).toBe(EstadoPractica.CERTIFICADA);
+    expect((await caso.estadoCierre('p1', actorEstudiante)).evaluaTuProceso).toBe(true);
+    await expect(caso.escribir('p1', evalua(), actorEstudiante, HOY)).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('cuando concurren las tres condiciones el proceso cierra solo, con anotación y correo', async () => {
-    const { caso, practica, entradas, notificaciones, auditoria } = armar();
+  it('con la práctica cerrada solo se admiten mensajes libres y «Evalúa tu proceso»', async () => {
+    const { caso } = armar();
     await caso.escribir('p1', { tipo: TipoEntradaBitacora.CALIFICACION_DOCENTE, calificacion: { nota: 4.2 } }, actorDocente, HOY);
+    await expect(caso.escribir('p1', { tipo: TipoEntradaBitacora.PLAZO_SUBSANACION, subsanacion: { documentos: [TipoDocumento.CEDULA] } }, actorDocente, HOY))
+      .rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('cuando concurren las condiciones el proceso cierra solo, con anotación y correo', async () => {
+    const { caso, practica, entradas, notificaciones, auditoria } = armar();
     await caso.escribir('p1', evalua(), actorEstudiante, HOY);
+    await caso.escribir('p1', { tipo: TipoEntradaBitacora.CALIFICACION_DOCENTE, calificacion: { nota: 4.2 } }, actorDocente, HOY);
 
     expect(practica().estado).toBe(EstadoPractica.CERTIFICADA);
     expect(practica().instantanea().cerradaEn).toEqual(HOY);
@@ -251,6 +270,27 @@ describe('BitacoraUseCase', () => {
     const cerrado = notificaciones.find((n) => n.evento === EventoNotificable.PROCESO_CERRADO);
     expect(cerrado?.datos).toMatchObject({ nota: 4.2, aprobada: true, periodo: '2026C' });
     expect((await caso.estadoCierre('p1', actorEstudiante)).estadoSgp).toBe('Cerrado');
+  });
+
+  it('cierre EXCEPCIONAL: solo administración, con motivo, sin el 100 % documental; queda marcado con lo omitido', async () => {
+    const { caso, practica, entradas, auditoria } = armar({ aprobados: 1, practica: { nota: 4.2 } });
+    const admin = { ...actorDocente, id: 'adm-1', rol: Rol.ADMINISTRADOR, escuelas: [] };
+    const coordinacion = { ...actorDocente, id: 'coo-1', rol: Rol.COORDINADOR, escuelas: [] };
+    await expect(caso.cerrar('p1', admin, HOY)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(caso.cerrarExcepcional('p1', coordinacion, 'Motivo suficiente (sintético).', HOY)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(caso.cerrarExcepcional('p1', admin, 'corto', HOY)).rejects.toBeInstanceOf(BadRequestException);
+    const r = await caso.cerrarExcepcional('p1', admin, 'Documentación validada fuera de SIPRA (sintético).', HOY);
+    expect(r.cerrada).toBe(true);
+    expect(r.faltantesOmitidos.join(' ')).toMatch(/Documentos aprobados/);
+    expect(practica().estado).toBe(EstadoPractica.CERTIFICADA);
+    expect(entradas.at(-1)?.mensaje).toMatch(/Cierre EXCEPCIONAL por administración .*Motivo: Documentación validada/);
+    expect(auditoria).toContain('practica_cerrada');
+  });
+
+  it('cierre excepcional sin calificación o fuera de curso → 400', async () => {
+    const admin = { ...actorDocente, id: 'adm-1', rol: Rol.ADMINISTRADOR, escuelas: [] };
+    const { caso } = armar({ aprobados: 1 });
+    await expect(caso.cerrarExcepcional('p1', admin, 'Documentación validada fuera de SIPRA (sintético).', HOY)).rejects.toThrow(/calificación/);
   });
 
   it('con nota inferior a 3,0 cierra en «Reprueba»', async () => {

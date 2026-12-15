@@ -1,0 +1,65 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/geist.woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; font-family: "Nunito", sans-serif; color: var(--color-ink); }
+    .s2-etq { position: absolute; left: 150px; top: 120px; display: flex; align-items: center; gap: 14px; font: 800 30px "Nunito"; }
+    .s2-etq i { width: 14px; height: 14px; border-radius: 50%; background: var(--color-sun); display: block; }
+    .s2-panel { position: absolute; left: 150px; top: 230px; width: 820px; height: 560px; background: #fffdf8; border-radius: 34px;
+      padding: 60px 64px; box-shadow: 0 34px 70px -24px rgba(90, 60, 25, 0.35), 0 2px 8px rgba(90, 60, 25, 0.1); font-family: "Geist"; }
+    .s2-mini { font: 600 28px "Geist"; letter-spacing: 0.14em; color: #45606e; }
+    .s2-panel h2 { font: 700 62px/1.1 "Geist"; letter-spacing: -0.02em; margin: 16px 0 24px; color: #0b1f26; }
+    .s2-texto { font: 400 30px/1.45 "Geist"; color: #2c4752; margin-bottom: 54px; }
+    .s2-cta { display: flex; align-items: center; gap: 22px; height: 104px; padding: 0 36px; border-radius: 22px; background: #0b2a3a; color: #fff;
+      font: 600 32px "Geist"; }
+    .s2-cta svg { width: 46px; height: 46px; flex: none; }
+    .s2-cta .g { width: 62px; height: 62px; border-radius: 16px; background: #fff; display: grid; place-items: center; flex: none; }
+    .s2-pie { margin-top: 40px; font: 500 22px "Geist"; color: #45606e; display: flex; align-items: center; gap: 12px; }
+    .s2-pie svg { width: 24px; height: 24px; }
+    .s2-chips { position: absolute; left: 1080px; top: 380px; display: grid; gap: 30px; }
+    .s2-chip { display: flex; align-items: center; gap: 22px; padding: 26px 38px; border-radius: 999px; background: #fffdf8;
+      box-shadow: 0 22px 44px -20px rgba(90, 60, 25, 0.35); font: 800 44px "Nunito"; color: var(--color-ink); }
+    .s2-chip span { color: var(--color-ink-soft); font-weight: 700; }
+    .s2-chip i { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; background: var(--color-accent); color: #fff;
+      font-style: normal; font-size: 34px; }
+    .s2-chip.b i { background: var(--color-sun); color: var(--color-ink); }
+    .s2-cursor { position: absolute; left: 0; top: 0; width: 56px; height: 56px; z-index: 5; }
+  </style>
+  <div id="root" data-composition-id="s2" data-width="1920" data-height="1080">
+    <div class="s2-etq" id="s2-etq"><i></i>Entrar</div>
+    <div class="s2-panel" id="s2-panel">
+      <div class="s2-mini">ACCESO</div>
+      <h2>Ingresa a SIPRA</h2>
+      <p class="s2-texto">Usa tu cuenta institucional. Tu sesión se asocia a tu rol y a las escuelas que gestionas.</p>
+      <div class="s2-cta" id="s2-cta">
+        <span class="g"><svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg></span>
+        Continuar con Google Workspace
+      </div>
+    </div>
+    <div class="s2-chips">
+      <div class="s2-chip" id="s2-c1"><i>✓</i>Rol <span>· Auxiliar</span></div>
+      <div class="s2-chip b" id="s2-c2"><i>2</i>Escuelas <span>que gestionas</span></div>
+    </div>
+    <svg class="s2-cursor" id="s2-cursor" viewBox="0 0 24 24"><path d="M4 2 L4 20 L9 15.5 L12.5 22.5 L15.5 21 L12 14 L19 14 Z" fill="#0b1f26" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#s2-etq", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.6, ease: "back.out(1.6)" }, 0.1);
+      tl.fromTo("#s2-panel", { opacity: 0, y: 70, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.8, ease: "back.out(1.4)" }, 0.05);
+      // Cursor: llega al botón y hace clic en 2,2 s («entras con tu cuenta institucional»)
+      tl.fromTo("#s2-cursor", { opacity: 0, x: 1500, y: 980 }, { opacity: 1, x: 872, y: 640, duration: 1.0, ease: "power2.inOut" }, 1.1);
+      tl.to("#s2-cursor", { scale: 0.85, duration: 0.08, ease: "power2.out" }, 2.2);
+      tl.to("#s2-cursor", { scale: 1, duration: 0.2, ease: "back.out(2)" }, 2.28);
+      tl.to("#s2-cta", { scale: 0.97, duration: 0.08, ease: "power2.out" }, 2.2);
+      tl.to("#s2-cta", { scale: 1, duration: 0.3, ease: "back.out(2.2)" }, 2.28);
+      tl.to("#s2-cta", { backgroundColor: "#0a7366", duration: 0.3, ease: "power2.out" }, 2.3);
+      // beat-grid (tiempos alternos): «qué rol tienes» → «qué escuelas gestionas»
+      tl.fromTo("#s2-c1", { opacity: 0, x: 80, scale: 0.85 }, { opacity: 1, x: 0, scale: 1, duration: 0.7, ease: "back.out(1.8)" }, 3.5);
+      tl.fromTo("#s2-c2", { opacity: 0, x: 80, scale: 0.85 }, { opacity: 1, x: 0, scale: 1, duration: 0.7, ease: "back.out(1.8)" }, 4.55);
+      tl.to("#s2-cursor", { opacity: 0, duration: 0.3 }, 3.2);
+      // Salida
+      tl.to(["#s2-panel", "#s2-c1", "#s2-c2", "#s2-etq"], { opacity: 0, y: -40, duration: 0.3, ease: "power3.in", stagger: 0.04 }, 6.25);
+      window.__timelines["s2"] = tl;
+    })();
+  </script>
+</template>

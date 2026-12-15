@@ -168,14 +168,29 @@ export interface CargueEstudiante {
 
 /** G5 · estados operativos (los técnicos siguen existiendo en `estado`). */
 export type EstadoOperativo = 'inscrito' | 'en_practica' | 'anulado' | 'reprobado' | 'cerrado';
-export interface DestinoOperativo { estado: EstadoOperativo; etiqueta: string; disponible: boolean; motivo: string | null }
+export interface DestinoOperativo {
+  estado: EstadoOperativo; etiqueta: string; disponible: boolean; motivo: string | null;
+  /** Solo administración: «Cerrado» bloqueado por el requisito documental, posible como cierre excepcional. */
+  cierreExcepcionalDisponible?: boolean;
+}
+/** Qué puede editar quien consulta (lo decide el servidor). */
+export interface PermisosGobierno { estado: boolean; fechas: boolean; datos: boolean; amplia: boolean }
 export interface GobiernoPractica {
   estadoOperativo: EstadoOperativo;
   etiquetaEstadoOperativo: string;
   actualizadaEn: string;
   puedeModificar: boolean;
+  permisos?: PermisosGobierno;
   destinos: DestinoOperativo[];
   pendientes: string[];
+}
+
+/** Historial de la práctica (solo lectura; proyección de la auditoría). */
+export interface CambioHistorial { campo: string; etiqueta: string; anterior: string | null; nuevo: string | null; datoPersonal: boolean }
+export interface EntradaHistorial {
+  ocurridoEn: string; accion: string; etiquetaAccion: string;
+  actorId: string | null; actorNombre: string | null; actorCorreo: string | null; actorRol: string | null; actorRolEtiqueta: string | null;
+  motivo: string | null; cambios: CambioHistorial[]; detalles: string[];
 }
 
 export interface CargueEstudiantePeriodo {
@@ -244,7 +259,11 @@ export interface Carta {
   /** Carta digital (con referencia verificable); las históricas tienen referencia nula. */
   referencia: string | null; estado: EstadoCarta; modalidad: string | null; modalidadEtiqueta: string | null;
   destinatario: string; urlVerificacion: string | null; digital: boolean;
+  /** Vigencia por fecha (límite de registro del periodo), independiente del estado administrativo. */
+  vigencia?: VigenciaCarta; validaHasta?: string | null;
 }
+/** Vigencia por fecha: pasada la fecha límite de registro del periodo, la carta queda «no vigente». */
+export type VigenciaCarta = 'vigente' | 'no_vigente';
 
 export type ResponsableArlCarta = 'empresa' | 'cun' | null;
 export interface SolicitudCarta {
@@ -255,21 +274,24 @@ export interface DocumentoCarta {
   notaVerificacion: string; despedida: string; firmante: string[]; referencia: string;
 }
 export interface VistaPreviaCarta {
-  periodoAcademico: string; ventanaAbierta: boolean;
+  periodoAcademico: string; ventanaAbierta: boolean; validaHasta?: string | null;
   estudiante: { nombre: string; tipoDocumento: string | null; documento: string; programa: string; nivel: string } | null;
   practicas: { id: string; modalidad: string; modalidadEtiqueta: string; empresa: string | null; responsableArl: ResponsableArlCarta }[];
   modalidadesOfertadas: { modalidad: string; etiqueta: string }[];
   datos: { destinatario: string; tipoDestinatario: 'generica' | 'empresa'; modalidadEtiqueta: string; responsableArl: ResponsableArlCarta; practicaId: string | null } | null;
   documento: DocumentoCarta | null; bloqueos: string[]; advertencias: string[]; puedeGenerar: boolean;
 }
-/** Carta VIGENTE en la consulta pública por identificación: lo mínimo y un token temporal de descarga. */
+/** Carta (no reemplazada ni anulada) en la consulta pública por identificación: lo mínimo, su vigencia y un token de descarga. */
 export interface CartaPublica {
-  referencia: string; estado: 'vigente'; estudiante: string; programa: string; nivel: string; modalidad: string;
-  fechaExpedicion: string; destinatario: string; tokenDescarga: string;
+  referencia: string; estado: VigenciaCarta; estudiante: string; programa: string; nivel: string; modalidad: string;
+  fechaExpedicion: string; destinatario: string; tokenDescarga: string; validaHasta: string | null;
 }
 export type VerificacionCarta =
   | { encontrada: false }
-  | { encontrada: true; referencia: string; estado: EstadoCarta; estudiante: string; documento: string; programa: string; nivel: string; modalidad: string; fechaExpedicion: string };
+  | {
+    encontrada: true; referencia: string; estado: EstadoCarta | 'no_vigente'; estudiante: string; documento: string; programa: string;
+    nivel: string; modalidad: string; fechaExpedicion: string; validaHasta?: string | null;
+  };
 
 // ── Bitácora y cierre ────────────────────────────────────────────────────
 export type TipoEntradaBitacora =

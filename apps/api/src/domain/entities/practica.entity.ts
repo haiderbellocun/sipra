@@ -190,6 +190,13 @@ export class CierreNoPermitidoError extends Error {
   }
 }
 
+export class FechasPracticaInvalidasError extends Error {
+  constructor(motivo: string) {
+    super(`Fechas no válidas: ${motivo}`);
+    this.name = 'FechasPracticaInvalidasError';
+  }
+}
+
 export class TransicionInvalidaError extends Error {
   constructor(desde: EstadoPractica, hacia: EstadoPractica, motivo?: string) {
     super(
@@ -264,6 +271,11 @@ const TRANSICIONES: Readonly<Record<EstadoPractica, readonly EstadoPractica[]>> 
   [EstadoPractica.ANULADA]: [],
   [EstadoPractica.REPROBADA]: [],
 };
+
+/** Estados desde los que la ADMINISTRACIÓN puede retroceder a «Inscrito» (En práctica, Reprobado, Cerrado). */
+export const ESTADOS_RETROCEDEN_A_INSCRITA: readonly EstadoPractica[] = [
+  EstadoPractica.ACTIVA, EstadoPractica.FINALIZADA, EstadoPractica.SUSPENDIDA, EstadoPractica.REPROBADA, EstadoPractica.CERTIFICADA,
+];
 
 /** Modelo de negocio puro: sin decoradores de ORM ni dependencias de framework. */
 export class Practica {
@@ -501,6 +513,100 @@ export class Practica {
     this.transicionarA(destino, ahora);
     this.datos.cerradaEn = ahora;
     return destino;
+  }
+
+  // ── Gobierno ampliado (validación con usuarios, dic. 2026) ─────────────────
+  // Quién puede llamar cada método lo decide el caso de uso (rol.vo); aquí viven las reglas de INTEGRIDAD.
+
+  /**
+   * Retroceso administrativo a «Inscrito» desde «En práctica», «Reprobado» o «Cerrado». No borra nada: documentos,
+   * obligaciones, bitácora, nota y ARL se conservan; solo se reabre el ciclo (y se limpia la fecha de cierre, porque
+   * deja de estar cerrada). Desde «Anulado» no hay retroceso: el SGP habilita un registro nuevo.
+   */
+  retrocederAInscrita(ahora: Date = new Date()): void {
+    if (!ESTADOS_RETROCEDEN_A_INSCRITA.includes(this.datos.estado)) {
+      throw new TransicionInvalidaError(this.datos.estado, EstadoPractica.INSCRITA,
+        'solo se retrocede a «Inscrito» desde «En práctica», «Reprobado» o «Cerrado»');
+    }
+    this.datos.estado = EstadoPractica.INSCRITA;
+    this.datos.cerradaEn = null;
+    this.datos.actualizadaEn = ahora;
+    this.datos.ultimaActividad = ahora;
+  }
+
+  /**
+   * Corrección de fechas. Reglas: ambas presentes, inicio anterior o igual al fin. Si la práctica está ACTIVA, la
+   * compuerta ARL se vuelve a exigir con las fechas nuevas (afiliación ANTERIOR al inicio, como el CHECK de la base):
+   * corregir fechas nunca deja una práctica activa sin cobertura válida. Si la regla falla, nada cambia.
+   */
+  corregirFechas(inicio: Date, fin: Date, ahora: Date = new Date()): void {
+    if (!(inicio instanceof Date) || Number.isNaN(inicio.getTime()) || !(fin instanceof Date) || Number.isNaN(fin.getTime())) {
+      throw new FechasPracticaInvalidasError('las fechas de inicio y de finalización son obligatorias');
+    }
+    if (truncarDia(fin) < truncarDia(inicio)) {
+      throw new FechasPracticaInvalidasError('la fecha de finalización no puede ser anterior a la de inicio');
+    }
+    const previas = { inicio: this.datos.fechaInicio, fin: this.datos.fechaFin };
+    this.datos.fechaInicio = inicio;
+    this.datos.fechaFin = fin;
+    if (this.datos.estado === EstadoPractica.ACTIVA) {
+      try {
+        this.verificarCompuertaArl();
+      } catch (error) {
+        this.datos.fechaInicio = previas.inicio;
+        this.datos.fechaFin = previas.fin;
+        throw error;
+      }
+    }
+    this.datos.actualizadaEn = ahora;
+    this.datos.ultimaActividad = ahora;
+  }
+
+  /** Cambio de periodo académico. Que exista, que oferte la modalidad y que no duplique el registro lo valida el caso de uso. */
+  cambiarPeriodo(codigo: string, ahora: Date = new Date()): void {
+    const limpio = (codigo ?? '').trim();
+    if (!limpio) throw new Error('El periodo académico es obligatorio');
+    this.datos.periodoAcademico = limpio;
+    this.datos.actualizadaEn = ahora;
+    this.datos.ultimaActividad = ahora;
+  }
+
+  /**
+   * Organización receptora del FUR: razón social e identificación (texto, como en el registro) y el vínculo con una
+   * empresa HABILITADA si la identificación corresponde (lo resuelve el caso de uso, con la misma regla del registro).
+   */
+  cambiarEmpresa(datos: { razonSocial: string; nit: string; empresaId: string | null }, ahora: Date = new Date()): void {
+    const razonSocial = (datos.razonSocial ?? '').trim();
+    const nit = (datos.nit ?? '').trim();
+    if (!razonSocial || !nit) throw new Error('La razón social y la identificación de la empresa son obligatorias');
+    this.datos.empresaRazonSocial = razonSocial;
+    this.datos.empresaNit = nit;
+    this.datos.empresaId = datos.empresaId;
+    this.datos.actualizadaEn = ahora;
+    this.datos.ultimaActividad = ahora;
+  }
+
+  /**
+   * Corrección administrativa de la nota, también con la práctica ya cerrada. La nota debe ser COHERENTE con el
+   * estado: «Cerrado» exige nota aprobatoria y «Reprobado» una nota que no apruebe (si no, primero se cambia el
+   * estado). En curso, aplica la regla ordinaria de `calificar`. En otros estados la nota no aplica.
+   */
+  corregirNota(nota: number, ahora: Date = new Date()): void {
+    if (!Number.isFinite(nota) || nota < 0 || nota > 5) throw new CalificacionInvalidaError('la nota va de 0,0 a 5,0');
+    if (Math.round(nota * 10) !== nota * 10) throw new CalificacionInvalidaError('la nota admite un solo decimal');
+    const e = this.datos.estado;
+    if (e === EstadoPractica.CERTIFICADA && nota < NOTA_MINIMA_APROBACION) {
+      throw new CalificacionInvalidaError('una práctica «Cerrado» exige nota aprobatoria (desde 3,0); para reprobarla cambie su estado');
+    }
+    if (e === EstadoPractica.REPROBADA && nota >= NOTA_MINIMA_APROBACION) {
+      throw new CalificacionInvalidaError('una práctica «Reprobado» no puede tener nota aprobatoria; retrocédala y ciérrela de nuevo');
+    }
+    if (![EstadoPractica.ACTIVA, EstadoPractica.FINALIZADA, EstadoPractica.CERTIFICADA, EstadoPractica.REPROBADA].includes(e)) {
+      throw new CalificacionInvalidaError('la nota se registra con la práctica en curso o cerrada');
+    }
+    this.datos.nota = nota;
+    this.datos.actualizadaEn = ahora;
+    this.datos.ultimaActividad = ahora;
   }
 
   asignarTutor(tutorId: string, ahora: Date = new Date()): void {

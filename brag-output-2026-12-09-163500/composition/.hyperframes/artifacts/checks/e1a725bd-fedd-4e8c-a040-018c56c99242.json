@@ -1,0 +1,1138 @@
+{
+  "ok": false,
+  "strict": false,
+  "browserSkipped": false,
+  "lint": {
+    "ok": false,
+    "errorCount": 8,
+    "warningCount": 17,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "gsap_non_transform_motion",
+        "severity": "error",
+        "message": "GSAP tween on \"#s1-foco\" uses motion that snaps to integer device pixels: left, top. Layout and text-reflow properties snap during browser layout; roundProps rounds the tween value. Slow motion or an ease-out tail then stutters under the seek-by-frame capture engine. Animate transforms (x/y/scale/opacity) instead.",
+        "selector": "#s1-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s1.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "replace left/top with the transform equivalent (x, y), e.g. tl.fromTo(\"#s1-foco\", { x: -1300 }, { x: 0, ...yourAnimation }). Transforms interpolate sub-pixel and stay smooth at any speed."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s1-s1b-perfiles\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s1-s1b-perfiles",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s1.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s1-foco\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s1-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s1.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_non_transform_motion",
+        "severity": "error",
+        "message": "GSAP tween on \"#s2-foco\" uses motion that snaps to integer device pixels: left, top. Layout and text-reflow properties snap during browser layout; roundProps rounds the tween value. Slow motion or an ease-out tail then stutters under the seek-by-frame capture engine. Animate transforms (x/y/scale/opacity) instead.",
+        "selector": "#s2-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s2.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "replace left/top with the transform equivalent (x, y), e.g. tl.fromTo(\"#s2-foco\", { x: -1300 }, { x: 0, ...yourAnimation }). Transforms interpolate sub-pixel and stay smooth at any speed."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s2-foco\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s2-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s2.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "overlapping_gsap_tweens",
+        "severity": "warning",
+        "message": "GSAP tweens overlap on \"#s3-cam\" for x, y, scale between 4.75s and 4.85s.",
+        "selector": "#s3-cam",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s3.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Shorten the earlier tween, move the later tween, or add `overwrite: \"auto\"`."
+      },
+      {
+        "code": "gsap_non_transform_motion",
+        "severity": "error",
+        "message": "GSAP tween on \"#s3-foco\" uses motion that snaps to integer device pixels: left, top. Layout and text-reflow properties snap during browser layout; roundProps rounds the tween value. Slow motion or an ease-out tail then stutters under the seek-by-frame capture engine. Animate transforms (x/y/scale/opacity) instead.",
+        "selector": "#s3-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s3.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "replace left/top with the transform equivalent (x, y), e.g. tl.fromTo(\"#s3-foco\", { x: -1300 }, { x: 0, ...yourAnimation }). Transforms interpolate sub-pixel and stay smooth at any speed."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s3-s3b-nuevo\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s3-s3b-nuevo",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s3.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s3-s3c-menu\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s3-s3c-menu",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s3.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s3-s3d-reactivar\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s3-s3d-reactivar",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s3.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s3-foco\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s3-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s3.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_non_transform_motion",
+        "severity": "error",
+        "message": "GSAP tween on \"#s4-foco\" uses motion that snaps to integer device pixels: left, top. Layout and text-reflow properties snap during browser layout; roundProps rounds the tween value. Slow motion or an ease-out tail then stutters under the seek-by-frame capture engine. Animate transforms (x/y/scale/opacity) instead.",
+        "selector": "#s4-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s4.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "replace left/top with the transform equivalent (x, y), e.g. tl.fromTo(\"#s4-foco\", { x: -1300 }, { x: 0, ...yourAnimation }). Transforms interpolate sub-pixel and stay smooth at any speed."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s4-s4b-cronograma\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s4-s4b-cronograma",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s4.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s4-foco\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s4-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s4.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_non_transform_motion",
+        "severity": "error",
+        "message": "GSAP tween on \"#s5-foco\" uses motion that snaps to integer device pixels: left, top. Layout and text-reflow properties snap during browser layout; roundProps rounds the tween value. Slow motion or an ease-out tail then stutters under the seek-by-frame capture engine. Animate transforms (x/y/scale/opacity) instead.",
+        "selector": "#s5-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s5.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "replace left/top with the transform equivalent (x, y), e.g. tl.fromTo(\"#s5-foco\", { x: -1300 }, { x: 0, ...yourAnimation }). Transforms interpolate sub-pixel and stay smooth at any speed."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s5-s5b-suspender\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s5-s5b-suspender",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s5.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_non_transform_motion",
+        "severity": "error",
+        "message": "GSAP tween on \"#s6-foco\" uses motion that snaps to integer device pixels: left, top. Layout and text-reflow properties snap during browser layout; roundProps rounds the tween value. Slow motion or an ease-out tail then stutters under the seek-by-frame capture engine. Animate transforms (x/y/scale/opacity) instead.",
+        "selector": "#s6-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s6.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "replace left/top with the transform equivalent (x, y), e.g. tl.fromTo(\"#s6-foco\", { x: -1300 }, { x: 0, ...yourAnimation }). Transforms interpolate sub-pixel and stay smooth at any speed."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s6-s6b-decision\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s6-s6b-decision",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s6.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s6-foco\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s6-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s6.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_non_transform_motion",
+        "severity": "error",
+        "message": "GSAP tween on \"#s7-foco\" uses motion that snaps to integer device pixels: left, top. Layout and text-reflow properties snap during browser layout; roundProps rounds the tween value. Slow motion or an ease-out tail then stutters under the seek-by-frame capture engine. Animate transforms (x/y/scale/opacity) instead.",
+        "selector": "#s7-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s7.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "replace left/top with the transform equivalent (x, y), e.g. tl.fromTo(\"#s7-foco\", { x: -1300 }, { x: 0, ...yourAnimation }). Transforms interpolate sub-pixel and stay smooth at any speed."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s7-s7b-costos\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s7-s7b-costos",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s7.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s7-foco\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s7-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s7.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_non_transform_motion",
+        "severity": "error",
+        "message": "GSAP tween on \"#s8-foco\" uses motion that snaps to integer device pixels: left, top. Layout and text-reflow properties snap during browser layout; roundProps rounds the tween value. Slow motion or an ease-out tail then stutters under the seek-by-frame capture engine. Animate transforms (x/y/scale/opacity) instead.",
+        "selector": "#s8-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s8.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "replace left/top with the transform equivalent (x, y), e.g. tl.fromTo(\"#s8-foco\", { x: -1300 }, { x: 0, ...yourAnimation }). Transforms interpolate sub-pixel and stay smooth at any speed."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s8-foco\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s8-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s8.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      },
+      {
+        "code": "gsap_timeline_set_initial_hide",
+        "severity": "warning",
+        "message": "Initial hidden state for \"#s9-foco\" is set via tl.set(...) at position 0 inside the paused timeline. A zero-duration set at 0 does not render while the playhead sits exactly at 0, so frame 0 shows the un-hidden state.",
+        "selector": "#s9-foco",
+        "dataAttributes": {},
+        "sourceFile": "C:\\app_sipra_2\\sipra-practicas-main\\brag-output-2026-12-09-163500\\composition\\compositions\\s9.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Use gsap.set(...) (immediate, outside the timeline) for initial states, or author the hidden state directly in CSS/attributes."
+      }
+    ],
+    "filesScanned": 10
+  },
+  "runtime": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "layout": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 14,
+    "findings": [
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 4.597,
+        "selector": "#s1-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -1906,
+          "top": -1044,
+          "right": 1919.79,
+          "bottom": 1108.01,
+          "width": 3825.79,
+          "height": 2152.01
+        },
+        "containerSelector": "#s1 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 1906,
+          "top": 1044,
+          "bottom": 28.01
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s1.html",
+        "bbox": {
+          "x": -1906,
+          "y": -1044,
+          "width": 3825.79,
+          "height": 2152.01
+        },
+        "firstSeen": 4.597,
+        "lastSeen": 4.597,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          4.597
+        ]
+      },
+      {
+        "code": "escaped_container",
+        "severity": "info",
+        "time": 4.597,
+        "selector": "#s1-cam",
+        "message": "Positioned element renders far outside its offset parent — its coordinates were likely computed in a different frame (canvas/viewport pixels).",
+        "rect": {
+          "left": -1906,
+          "top": -1044,
+          "right": 1919.79,
+          "bottom": 1108.01,
+          "width": 3825.79,
+          "height": 2152.01
+        },
+        "containerSelector": "#s1 > div:nth-of-type(1)",
+        "text": "",
+        "fixHint": "Compute left/top in the offset parent's frame (subtract its rect), or mark intentional placement with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s1.html",
+        "bbox": {
+          "x": -1906,
+          "y": -1044,
+          "width": 3825.79,
+          "height": 2152.01
+        },
+        "firstSeen": 4.597,
+        "lastSeen": 4.597,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          4.597
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 13.79,
+        "selector": "#s2-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -340,
+          "top": -630,
+          "right": 3500,
+          "bottom": 1530,
+          "width": 3840,
+          "height": 2160
+        },
+        "containerSelector": "#s2 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 340,
+          "right": 1580,
+          "top": 630,
+          "bottom": 450
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s2.html",
+        "bbox": {
+          "x": -340,
+          "y": -630,
+          "width": 3840,
+          "height": 2160
+        },
+        "firstSeen": 13.79,
+        "lastSeen": 13.79,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          13.79
+        ]
+      },
+      {
+        "code": "escaped_container",
+        "severity": "info",
+        "time": 13.79,
+        "selector": "#s2-cam",
+        "message": "Positioned element renders far outside its offset parent — its coordinates were likely computed in a different frame (canvas/viewport pixels).",
+        "rect": {
+          "left": -340,
+          "top": -630,
+          "right": 3500,
+          "bottom": 1530,
+          "width": 3840,
+          "height": 2160
+        },
+        "containerSelector": "#s2 > div:nth-of-type(1)",
+        "text": "",
+        "fixHint": "Compute left/top in the offset parent's frame (subtract its rect), or mark intentional placement with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s2.html",
+        "bbox": {
+          "x": -340,
+          "y": -630,
+          "width": 3840,
+          "height": 2160
+        },
+        "firstSeen": 13.79,
+        "lastSeen": 13.79,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          13.79
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 22.984,
+        "selector": "#s3-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -427,
+          "top": -590,
+          "right": 2565.13,
+          "bottom": 1093.07,
+          "width": 2992.13,
+          "height": 1683.07
+        },
+        "containerSelector": "#s3 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 427,
+          "right": 645.13,
+          "top": 590,
+          "bottom": 13.07
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s3.html",
+        "bbox": {
+          "x": -427,
+          "y": -590,
+          "width": 2992.13,
+          "height": 1683.07
+        },
+        "firstSeen": 22.984,
+        "lastSeen": 22.984,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          22.984
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 32.178,
+        "selector": "#s4-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -1075,
+          "top": -250,
+          "right": 2717.58,
+          "bottom": 1883.32,
+          "width": 3792.58,
+          "height": 2133.32
+        },
+        "containerSelector": "#s4 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 1075,
+          "right": 797.58,
+          "top": 250,
+          "bottom": 803.32
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s4.html",
+        "bbox": {
+          "x": -1075,
+          "y": -250,
+          "width": 3792.58,
+          "height": 2133.32
+        },
+        "firstSeen": 32.178,
+        "lastSeen": 32.178,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          32.178
+        ]
+      },
+      {
+        "code": "escaped_container",
+        "severity": "info",
+        "time": 32.178,
+        "selector": "#s4-cam",
+        "message": "Positioned element renders far outside its offset parent — its coordinates were likely computed in a different frame (canvas/viewport pixels).",
+        "rect": {
+          "left": -1075,
+          "top": -250,
+          "right": 2717.58,
+          "bottom": 1883.32,
+          "width": 3792.58,
+          "height": 2133.32
+        },
+        "containerSelector": "#s4 > div:nth-of-type(1)",
+        "text": "",
+        "fixHint": "Compute left/top in the offset parent's frame (subtract its rect), or mark intentional placement with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s4.html",
+        "bbox": {
+          "x": -1075,
+          "y": -250,
+          "width": 3792.58,
+          "height": 2133.32
+        },
+        "firstSeen": 32.178,
+        "lastSeen": 32.178,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          32.178
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 41.372,
+        "selector": "#s5-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -427,
+          "top": -566,
+          "right": 2565.13,
+          "bottom": 1117.07,
+          "width": 2992.13,
+          "height": 1683.07
+        },
+        "containerSelector": "#s5 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 427,
+          "right": 645.13,
+          "top": 566,
+          "bottom": 37.07
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s5.html",
+        "bbox": {
+          "x": -427,
+          "y": -566,
+          "width": 2992.13,
+          "height": 1683.07
+        },
+        "firstSeen": 41.372,
+        "lastSeen": 41.372,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          41.372
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 50.565,
+        "selector": "#s6-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -1920,
+          "top": -1080,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 3840,
+          "height": 2160
+        },
+        "containerSelector": "#s6 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 1920,
+          "top": 1080
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s6.html",
+        "bbox": {
+          "x": -1920,
+          "y": -1080,
+          "width": 3840,
+          "height": 2160
+        },
+        "firstSeen": 50.565,
+        "lastSeen": 50.565,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          50.565
+        ]
+      },
+      {
+        "code": "escaped_container",
+        "severity": "info",
+        "time": 50.565,
+        "selector": "#s6-cam",
+        "message": "Positioned element renders far outside its offset parent — its coordinates were likely computed in a different frame (canvas/viewport pixels).",
+        "rect": {
+          "left": -1920,
+          "top": -1080,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 3840,
+          "height": 2160
+        },
+        "containerSelector": "#s6 > div:nth-of-type(1)",
+        "text": "",
+        "fixHint": "Compute left/top in the offset parent's frame (subtract its rect), or mark intentional placement with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s6.html",
+        "bbox": {
+          "x": -1920,
+          "y": -1080,
+          "width": 3840,
+          "height": 2160
+        },
+        "firstSeen": 50.565,
+        "lastSeen": 50.565,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          50.565
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 59.759,
+        "selector": "#s7-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -420,
+          "top": -200,
+          "right": 3420,
+          "bottom": 1960,
+          "width": 3840,
+          "height": 2160
+        },
+        "containerSelector": "#s7 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 420,
+          "right": 1500,
+          "top": 200,
+          "bottom": 880
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s7.html",
+        "bbox": {
+          "x": -420,
+          "y": -200,
+          "width": 3840,
+          "height": 2160
+        },
+        "firstSeen": 59.759,
+        "lastSeen": 59.759,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          59.759
+        ]
+      },
+      {
+        "code": "escaped_container",
+        "severity": "info",
+        "time": 59.759,
+        "selector": "#s7-cam",
+        "message": "Positioned element renders far outside its offset parent — its coordinates were likely computed in a different frame (canvas/viewport pixels).",
+        "rect": {
+          "left": -420,
+          "top": -200,
+          "right": 3420,
+          "bottom": 1960,
+          "width": 3840,
+          "height": 2160
+        },
+        "containerSelector": "#s7 > div:nth-of-type(1)",
+        "text": "",
+        "fixHint": "Compute left/top in the offset parent's frame (subtract its rect), or mark intentional placement with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s7.html",
+        "bbox": {
+          "x": -420,
+          "y": -200,
+          "width": 3840,
+          "height": 2160
+        },
+        "firstSeen": 59.759,
+        "lastSeen": 59.759,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          59.759
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 68.953,
+        "selector": "#s8-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -383,
+          "top": -245,
+          "right": 2515.05,
+          "bottom": 1385.15,
+          "width": 2898.05,
+          "height": 1630.15
+        },
+        "containerSelector": "#s8 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 383,
+          "right": 595.05,
+          "top": 245,
+          "bottom": 305.15
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s8.html",
+        "bbox": {
+          "x": -383,
+          "y": -245,
+          "width": 2898.05,
+          "height": 1630.15
+        },
+        "firstSeen": 68.953,
+        "lastSeen": 68.953,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          68.953
+        ]
+      },
+      {
+        "code": "container_overflow",
+        "severity": "info",
+        "time": 78.146,
+        "selector": "#s9-cam",
+        "message": "Element extends outside a clipping layout container.",
+        "rect": {
+          "left": -366,
+          "top": 0,
+          "right": 2401.49,
+          "bottom": 1556.71,
+          "width": 2767.49,
+          "height": 1556.71
+        },
+        "containerSelector": "#s9 > div:nth-of-type(1)",
+        "fixHint": "Resize/reposition the child or container, or mark intentional overflow with data-layout-allow-overflow.",
+        "containerRect": {
+          "left": 0,
+          "top": 0,
+          "right": 1920,
+          "bottom": 1080,
+          "width": 1920,
+          "height": 1080
+        },
+        "overflow": {
+          "left": 366,
+          "right": 481.49,
+          "bottom": 476.71
+        },
+        "dataAttributes": {},
+        "sourceFile": "compositions/s9.html",
+        "bbox": {
+          "x": -366,
+          "y": 0,
+          "width": 2767.49,
+          "height": 1556.71
+        },
+        "firstSeen": 78.146,
+        "lastSeen": 78.146,
+        "occurrences": 1,
+        "heldMs": 0,
+        "times": [
+          78.146
+        ]
+      }
+    ],
+    "duration": 82.743,
+    "samples": [
+      4.597,
+      13.79,
+      22.984,
+      32.178,
+      41.372,
+      50.565,
+      59.759,
+      68.953,
+      78.146
+    ],
+    "transitionSamples": [],
+    "transitionSamplesDropped": 0,
+    "tolerance": 2,
+    "totalIssueCount": 14,
+    "truncated": false,
+    "faceCheck": {
+      "ran": true,
+      "candidates": 0,
+      "faces": 0
+    }
+  },
+  "motion": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": false,
+    "samples": 0
+  },
+  "contrast": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": true,
+    "samples": [
+      4.597,
+      22.984,
+      41.372,
+      59.759,
+      78.146
+    ],
+    "checked": 5,
+    "passed": 5
+  },
+  "craft": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 1,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "dead_stretch",
+        "severity": "warning",
+        "message": "Nothing on screen changes for 3.18 s (35.78–38.95 s): start the next move within 3 s, or put data-hold on the element whose stillness is deliberate; see references/motion.md.",
+        "selector": "[data-composition-id]",
+        "dataAttributes": {},
+        "sourceFile": "index.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 35.777,
+        "seconds": 3.177,
+        "floorSeconds": 3,
+        "until": 38.954
+      }
+    ],
+    "enabled": true,
+    "step": 0.1379999999999999,
+    "samples": 598
+  },
+  "audio": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "hdr": {
+    "autoPromotion": null,
+    "inspection": "available"
+  },
+  "snapshots": {
+    "enabled": false,
+    "files": [],
+    "times": [],
+    "findingFiles": []
+  }
+}

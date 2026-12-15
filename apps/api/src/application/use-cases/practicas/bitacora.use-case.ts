@@ -21,7 +21,8 @@ import {
 import { AvanceDocumentalDomainService } from '../../../domain/services/avance-documental.domain-service';
 import { CierreDomainService } from '../../../domain/services/cierre.domain-service';
 import { EventoNotificable } from '../../../domain/services/plantillas-notificacion.domain-service';
-import { Rol } from '../../../domain/value-objects/rol.vo';
+import { Rol, puedeGobernarPracticaAmpliamente } from '../../../domain/value-objects/rol.vo';
+import { JUSTIFICACION_MINIMA } from '../../../domain/services/justificacion-decision';
 import { NotificacionesService } from '../../../infrastructure/modules/notificaciones.service';
 import {
   EntradaBitacoraRespuestaDto, EscribirBitacoraDto, EstadoCierreDto, RespuestaCierre,
@@ -36,10 +37,12 @@ const FECHA_LARGA = new Intl.DateTimeFormat('es-CO', {
 /**
  * Bitácora, «Evalúa tu proceso», calificación docente y cierre (SGP, 4.3 y 5).
  *
- * El cierre no es un botón: ocurre solo cuando concurren las tres condiciones
- * del manual. Cada vez que una de ellas cambia —el docente califica, el
+ * El cierre no es un botón: ocurre cuando concurren las condiciones (documentos
+ * al 100 % y calificación). Cada vez que algo cambia —el docente califica, el
  * estudiante evalúa— se vuelve a comprobar; si se cumplen, la práctica pasa a
  * «Cerrado» o a «Reprueba» y queda anotado en la bitácora y en auditoría.
+ * «Evalúa tu proceso» es opcional: no condiciona el cierre y se puede responder
+ * (una sola vez) incluso con la práctica ya cerrada.
  */
 @Injectable()
 export class BitacoraUseCase {
@@ -72,8 +75,8 @@ export class BitacoraUseCase {
       if (!dto.calificacion) throw new BadRequestException('La calificación exige la nota');
       return this.calificar(practica, dto.calificacion.nota, dto.mensaje ?? '', actor, autor, ahora);
     }
-    if (practica.esTerminal && dto.tipo !== TipoEntradaBitacora.MENSAJE_LIBRE) {
-      throw new BadRequestException('La práctica ya cerró: solo admite mensajes libres');
+    if (practica.esTerminal && dto.tipo !== TipoEntradaBitacora.MENSAJE_LIBRE && dto.tipo !== TipoEntradaBitacora.EVALUA_TU_PROCESO) {
+      throw new BadRequestException('La práctica ya cerró: solo admite mensajes libres y «Evalúa tu proceso»');
     }
 
     let detalle: DetalleEntrada | null = null;
@@ -139,13 +142,13 @@ export class BitacoraUseCase {
 
     await this.notificarContraparte(practica, guardada, actor);
 
-    if (dto.tipo === TipoEntradaBitacora.EVALUA_TU_PROCESO) {
+    if (dto.tipo === TipoEntradaBitacora.EVALUA_TU_PROCESO && !practica.esTerminal) {
       await this.intentarCierre(practica, actor, ahora);
     }
     return this.presentar(guardada, actor, new Map([[actor.id, this.nombreActor(actor)]]));
   }
 
-  /** Estado de las tres condiciones de cierre, para la vista del expediente. */
+  /** Condiciones de cierre (y «Evalúa tu proceso», informativa) para la vista del expediente. */
   async estadoCierre(practicaId: string, actor: Actor): Promise<EstadoCierreDto> {
     const practica = await this.exigirVisible(practicaId, actor);
     const [estado, datos] = await Promise.all([this.evaluarCierre(practica), Promise.resolve(practica.instantanea())]);
@@ -177,6 +180,26 @@ export class BitacoraUseCase {
     }
     const cerrada = await this.intentarCierre(practica, actor, ahora);
     return { practicaId: practica.id, cerrada, estado: practica.estado, nota: practica.nota };
+  }
+
+  /**
+   * Cierre EXCEPCIONAL (solo administración, con motivo): omite el requisito del 100 % de documentos aprobados. Lo demás
+   * se mantiene: la práctica debe estar en curso y tener calificación; el destino lo fija la nota (Cerrado o Reprueba).
+   * Queda marcado como excepcional, con los faltantes que se omitieron, en la bitácora y en la auditoría.
+   */
+  async cerrarExcepcional(practicaId: string, actor: Actor, motivo: string, ahora: Date = new Date()): Promise<RespuestaCierre & { faltantesOmitidos: string[] }> {
+    if (!puedeGobernarPracticaAmpliamente(actor)) throw new ForbiddenException('El cierre excepcional es exclusivo de administración');
+    const texto = (motivo ?? '').trim();
+    if (texto.length < JUSTIFICACION_MINIMA) {
+      throw new BadRequestException(`El cierre excepcional exige motivo (al menos ${JUSTIFICACION_MINIMA} caracteres)`);
+    }
+    const practica = await this.exigirVisible(practicaId, actor);
+    const { cierre } = await this.evaluarCierre(practica);
+    if (!cierre.enPractica) throw new BadRequestException('No es posible cerrar: la práctica no está en curso');
+    if (!cierre.calificacion) throw new BadRequestException('No es posible cerrar: el docente no ha registrado la calificación');
+    const faltantesOmitidos = [...cierre.faltantes];
+    const cerrada = await this.intentarCierre(practica, actor, ahora, { motivo: texto, faltantesOmitidos });
+    return { practicaId: practica.id, cerrada, estado: practica.estado, nota: practica.nota, faltantesOmitidos };
   }
 
   /**
@@ -270,10 +293,14 @@ export class BitacoraUseCase {
     return { porcentajeAprobado: avance.porcentajeAprobado, cierre };
   }
 
-  /** Cierra si las tres condiciones concurren. Devuelve si cerró. */
-  private async intentarCierre(practica: Practica, actor: Actor, ahora: Date): Promise<boolean> {
-    const { cierre } = await this.evaluarCierre(practica);
-    if (!cierre.puedeCerrar) return false;
+  /** Cierra si concurren las condiciones (documentos al 100 % y nota). Devuelve si cerró. */
+  private async intentarCierre(
+    practica: Practica, actor: Actor, ahora: Date, excepcional?: { motivo: string; faltantesOmitidos: string[] },
+  ): Promise<boolean> {
+    if (!excepcional) {
+      const { cierre } = await this.evaluarCierre(practica);
+      if (!cierre.puedeCerrar) return false;
+    }
     let destino: EstadoPractica;
     try {
       destino = practica.cerrar(ahora);
@@ -287,15 +314,17 @@ export class BitacoraUseCase {
     const nota = practica.nota as number;
     const entrada = this.construir({
       practicaId: practica.id, tipo: TipoEntradaBitacora.SISTEMA, autor: 'sistema', autorId: null,
-      mensaje: destino === EstadoPractica.CERTIFICADA
+      mensaje: (destino === EstadoPractica.CERTIFICADA
         ? `Proceso cerrado. Calificación final ${nota.toFixed(1).replace('.', ',')}: aprobado.`
-        : `Proceso cerrado con calificación ${nota.toFixed(1).replace('.', ',')}, inferior a 3,0: reprueba.`,
+        : `Proceso cerrado con calificación ${nota.toFixed(1).replace('.', ',')}, inferior a 3,0: reprueba.`)
+        + (excepcional ? ` Cierre EXCEPCIONAL por administración (se omitió: ${excepcional.faltantesOmitidos.join('; ') || 'ningún requisito'}). Motivo: ${excepcional.motivo}` : ''),
       detalle: null, venceEl: null, creadaEn: ahora,
     });
     await this.bitacora.agregar(entrada.instantanea());
     await this.registrarAuditoria(actor, AccionAuditada.PRACTICA_CERRADA, practica.id, {
       destino, nota, estadoSgp: EQUIVALENCIA_SGP[destino],
-    });
+      ...(excepcional ? { cierreExcepcional: true, faltantesOmitidos: excepcional.faltantesOmitidos } : {}),
+    }, excepcional?.motivo ?? null);
     const estudiante = await this.usuarios.buscarPorId(practica.estudianteId);
     if (estudiante) {
       await this.notificaciones.notificar(
@@ -401,10 +430,11 @@ export class BitacoraUseCase {
 
   private async registrarAuditoria(
     actor: Actor, accion: AccionAuditada, entidadId: string, metadatos: Record<string, unknown> | null,
+    justificacion: string | null = null,
   ): Promise<void> {
     await this.auditoria.registrar({
       actorId: actor.id, actorCorreo: actor.correo, actorRol: actor.rol, accion, entidad: 'practica', entidadId,
-      justificacion: null, metadatos, ip: actor.ip ?? null, agenteUsuario: actor.agenteUsuario ?? null,
+      justificacion, metadatos, ip: actor.ip ?? null, agenteUsuario: actor.agenteUsuario ?? null,
       ocurridoEn: new Date(),
     });
   }

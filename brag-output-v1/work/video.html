@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="es-CO">
+<head>
+<meta charset="utf-8">
+<title>SIPRA · carta</title>
+<style>
+@font-face { font-family: Hand; src: url(fonts/Inkfree.ttf); }
+@font-face { font-family: Geist; src: url(fonts/geist.woff2); font-weight: 100 900; }
+@font-face { font-family: GeistMono; src: url(fonts/geist-mono.woff2); font-weight: 100 900; }
+
+:root {
+  --papel: #f4ecdf; --hoja: #fcf8f0; --tinta: #043c43; --tinta-suave: #3f5f60;
+  --teal: #079f9a; --teal-osc: #067f7b; --ambar: #c98a2b; --ambar-claro: #f2a93b; --cafe: #7a634a;
+  --cyan-600: #0a6e8f; --ok: #0a7366; --revision: #8f5600; --critico: #b8231f;
+}
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--papel); }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: Geist, sans-serif; color: var(--tinta);
+  background: radial-gradient(120% 90% at 50% 40%, #f8f1e6 0%, #f1e7d7 60%, #e9dcc7 100%); }
+#grano { position: absolute; inset: 0; opacity: .32; mix-blend-mode: multiply; pointer-events: none; z-index: 50; }
+.acuarela { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .22; z-index: 0; }
+.escena { position: absolute; inset: 0; display: none; z-index: 2; }
+.abs { position: absolute; }
+.mano { font-family: Hand, cursive; color: var(--tinta); white-space: nowrap; line-height: 1.15; }
+
+/* Hoja de carta */
+.hoja { position: absolute; left: 330px; top: 150px; width: 1260px; height: 780px; background: var(--hoja); border-radius: 6px;
+  box-shadow: 0 30px 60px -18px rgb(70 50 25 / .32), 0 3px 8px rgb(70 50 25 / .12);
+  background-image: repeating-linear-gradient(180deg, transparent 0 77px, rgb(7 159 154 / .10) 77px 79px); background-position: 0 40px; }
+.hoja::before { content: ""; position: absolute; left: 110px; top: 0; bottom: 0; width: 2px; background: rgb(201 138 43 / .25); }
+
+/* Documentos de la pila */
+.doc { position: absolute; width: 300px; height: 390px; background: #fffdf8; border-radius: 8px; padding: 28px 26px; box-sizing: border-box;
+  box-shadow: 0 18px 34px -14px rgb(70 50 25 / .38), 0 2px 5px rgb(70 50 25 / .12); }
+.doc .t { font: 600 22px/1.2 Geist; color: var(--tinta); margin-bottom: 18px; }
+.doc .l { height: 9px; border-radius: 5px; background: #e7ddcf; margin: 13px 0; }
+.doc .sello { position: absolute; right: 24px; bottom: 26px; width: 74px; height: 74px; border-radius: 50%; border: 3px solid rgb(7 159 154 / .45); }
+.doc .firma { position: absolute; left: 26px; bottom: 34px; font: 34px Hand; color: rgb(4 60 67 / .55); }
+
+/* Mesa (UI de la aplicación, tema claro) */
+.mesa { position: absolute; left: 190px; top: 110px; width: 1540px; height: 600px; background: #fff; border-radius: 18px;
+  border: 1px solid rgb(7 25 35 / .12); box-shadow: 0 28px 56px -10px rgb(11 42 58 / .24); padding: 44px 56px; box-sizing: border-box; }
+.etiq { font: 500 19px GeistMono; letter-spacing: .1em; color: #45606e; text-transform: uppercase; }
+.mesa h1 { font: 650 52px/1.1 Geist; letter-spacing: -.01em; margin: 10px 0 8px; color: #0b1f26; }
+.mesa .sub { font: 400 24px Geist; color: #45606e; }
+.linea { position: absolute; left: 56px; right: 330px; top: 330px; height: 4px; background: #c8dad9; border-radius: 2px; }
+.nodo { position: absolute; top: 302px; width: 60px; height: 60px; margin-left: -30px; border-radius: 50%; background: #fff; border: 3px solid #9fb6c2; box-sizing: border-box; display: grid; place-items: center; }
+.nodo svg { width: 30px; height: 30px; }
+.rot { position: absolute; top: 384px; width: 196px; margin-left: -98px; text-align: center; font: 500 21px/1.25 Geist; color: #0b1f26; }
+.est { position: absolute; top: 444px; width: 196px; margin-left: -98px; text-align: center; font: 500 19px Geist; }
+.contador { position: absolute; right: 64px; top: 270px; text-align: left; }
+.contador .n { font: 600 110px/1 Geist; letter-spacing: -.03em; color: #0b1f26; font-variant-numeric: tabular-nums; }
+.contador .n small { font-size: 48px; color: #45606e; font-weight: 500; }
+.contador .a { font: 500 24px Geist; color: var(--ok); }
+
+/* Inspector */
+.inspector { position: absolute; left: 170px; top: 170px; width: 760px; height: 700px; background: #fff; border-radius: 18px; border: 1px solid rgb(7 25 35 / .12);
+  box-shadow: 0 28px 56px -10px rgb(11 42 58 / .24); padding: 46px 50px; box-sizing: border-box; }
+.inspector h2 { font: 650 44px Geist; margin: 12px 0 26px; color: #0b1f26; }
+.fila { display: grid; grid-template-columns: 170px 1fr; padding: 18px 0; border-bottom: 1px solid rgb(7 25 35 / .12); font: 400 24px Geist; color: #0b1f26; }
+.fila span:first-child { color: #45606e; font-size: 21px; padding-top: 2px; }
+.chip { display: inline-block; padding: 4px 14px; border-radius: 999px; background: rgb(143 86 0 / .12); color: var(--revision); font-weight: 600; font-size: 21px; }
+.botones { position: absolute; left: 50px; bottom: 56px; display: flex; gap: 18px; }
+.boton { height: 64px; padding: 0 34px; border-radius: 8px; display: inline-flex; align-items: center; font: 700 24px Geist; border: 2px solid rgb(7 25 35 / .52); color: #0b1f26; background: #fff; }
+.boton.prim { background: var(--cyan-600); color: #fff; border-color: transparent; clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
+.boton.rojo { color: var(--critico); border-color: rgb(184 35 31 / .6); }
+.aviso { position: absolute; left: 220px; top: 900px; padding: 18px 28px; background: #0b2a3a; color: #fff; border-radius: 12px; font: 600 24px Geist; display: flex; gap: 14px; align-items: center; box-shadow: 0 18px 36px -12px rgb(11 42 58 / .5); }
+.cursor { position: absolute; width: 40px; height: 40px; z-index: 30; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="acuarela" id="ac1" style="width:900px;height:700px;background:#079f9a;"></div>
+  <div class="acuarela" id="ac2" style="width:800px;height:640px;background:#f2a93b;"></div>
+  <div class="acuarela" id="ac3" style="width:600px;height:500px;background:#9fe9e0;"></div>
+  <svg id="grano" width="1920" height="1080"><filter id="ruido"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="3" seed="7"/><feColorMatrix values="0 0 0 0 .45  0 0 0 0 .38  0 0 0 0 .28  0 0 0 .9 0"/></filter><rect width="100%" height="100%" filter="url(#ruido)"/></svg>
+
+  <!-- 1 · Gancho: la carta -->
+  <div class="escena" id="e1">
+    <div class="hoja" id="hoja1">
+      <div class="mano abs hw" id="fecha" style="right:80px;top:56px;font-size:38px;color:var(--cafe)">Bogotá, diciembre de 2026</div>
+      <div class="mano abs hw" id="sal1" style="left:150px;top:250px;font-size:84px">Querida persona que revisa</div>
+      <div class="mano abs hw" id="sal2" style="left:150px;top:372px;font-size:84px">los papeles de las prácticas:</div>
+      <svg class="abs" id="subrayado" style="left:150px;top:478px" width="900" height="40" viewBox="0 0 900 40"><path id="subP" d="M6 22 C 160 10, 330 30, 500 18 S 780 12, 890 24" fill="none" stroke="#c98a2b" stroke-width="5" stroke-linecap="round" opacity=".7"/></svg>
+    </div>
+  </div>
+
+  <!-- 2 · Son cientos -->
+  <div class="escena" id="e2">
+    <div class="mano abs hw" id="c1" style="left:0;right:0;top:96px;text-align:center;font-size:82px">Sabemos que son cientos.</div>
+    <div class="mano abs hw" id="c2" style="left:0;right:0;top:210px;text-align:center;font-size:82px;color:var(--teal-osc)">Y que todos se parecen.</div>
+    <div id="pila"></div>
+  </div>
+
+  <!-- 3 · Revelación -->
+  <div class="escena" id="e3">
+    <svg class="abs" id="logo" style="left:870px;top:170px" width="180" height="180" viewBox="0 0 48 48"><defs><linearGradient id="m" gradientUnits="userSpaceOnUse" x1="8" y1="4" x2="40" y2="44"><stop offset="0" stop-color="#079F9A"/><stop offset="1" stop-color="#043C43"/></linearGradient></defs><path fill="url(#m)" d="M34.38 14.46L26.88 8.9A1.95 1.95 0 0 0 24.5 8.94L13.66 17.6A1.95 1.95 0 0 0 13.76 20.72L27.15 30.09L21.85 34.31L10.03 26.05A8.45 8.45 0 0 1 9.6 12.52L20.44 3.86A8.45 8.45 0 0 1 30.75 3.67L38.25 9.24Z"/><path fill="url(#m)" d="M13.62 33.54L21.12 39.1A1.95 1.95 0 0 0 23.5 39.06L34.34 30.4A1.95 1.95 0 0 0 34.24 27.28L20.85 17.91L26.15 13.69L37.970 21.95A8.45 8.45 0 0 1 38.4 35.48L27.56 44.14A8.45 8.45 0 0 1 17.25 44.33L9.75 38.76Z"/><g fill="none" stroke="url(#m)" stroke-width="2.1"><circle cx="37.6" cy="12.8" r="2.65"/><circle cx="10.4" cy="35.2" r="2.65"/></g></svg>
+    <div class="abs" id="titulo" style="left:0;right:0;top:390px;text-align:center;font:700 138px/1 Geist;letter-spacing:-.025em;color:var(--tinta)">SIPRA Prácticas</div>
+    <div class="mano abs hw" id="pensando" style="left:0;right:0;top:560px;text-align:center;font-size:76px;color:var(--teal-osc)"><span>hecha pensando en ti</span></div>
+    <div class="abs" id="nombre" style="left:0;right:0;top:720px;text-align:center;font:400 30px Geist;color:var(--cafe)">Sistema Integrado de Prácticas y Relacionamiento Académico-Empresarial · CUN</div>
+  </div>
+
+  <!-- 4 · La Mesa -->
+  <div class="escena" id="e4">
+    <div class="mesa" id="mesa">
+      <div class="etiq">Expediente · 5eed1000 · 26V06</div>
+      <h1>Estudiante Ejemplo 0327</h1>
+      <div class="sub">Pasantía · Empresa Sintética Sierra S.A.S.</div>
+      <div class="etiq" style="position:absolute;left:56px;top:240px;color:#0a6e8f">Document signal</div>
+      <div class="linea"><div id="lineaOk" style="height:100%;width:0;background:var(--teal);border-radius:2px"></div></div>
+      <div id="nodos"></div>
+      <div class="contador"><div class="n"><span id="cuenta">0</span><small> /6</small></div><div class="a">aprobados</div></div>
+    </div>
+    <svg class="abs" id="flecha" style="left:330px;top:716px" width="120" height="120" viewBox="0 0 120 120"><path id="flechaP" d="M100 105 C 60 100, 30 80, 28 22 M 12 42 L 28 18 L 46 40" fill="none" stroke="#043c43" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="mano abs hw" id="nota" style="left:460px;top:796px;font-size:56px">lee cada soporte aquí mismo, sin enviarlo a ningún lado</div>
+  </div>
+
+  <!-- 5 · Tú decides -->
+  <div class="escena" id="e5">
+    <div class="inspector" id="insp">
+      <div class="etiq">Inspector · 06 documento</div>
+      <h2>Carta de finalización</h2>
+      <div class="fila"><span>Estado</span><span><span class="chip">Requiere revisión</span></span></div>
+      <div class="fila"><span>Versión</span><span>1</span></div>
+      <div class="fila"><span>Lectura</span><span>Local, en el servidor de la CUN</span></div>
+      <div class="fila"><span>Revisión</span><span>Un dato por confirmar</span></div>
+      <div class="botones"><div class="boton prim" id="bAprobar">Aprobar</div><div class="boton">Devolver</div><div class="boton rojo" id="bRechazar">Rechazar</div></div>
+    </div>
+    <svg class="abs" id="circulo" style="left:562px;top:708px;z-index:5" width="270" height="140" viewBox="0 0 330 170"><path id="circP" d="M210 22 C 120 6, 22 30, 18 86 C 14 140, 150 160, 250 146 C 316 136, 330 80, 296 46 C 270 20, 220 14, 180 20" fill="none" stroke="#c98a2b" stroke-width="5" stroke-linecap="round"/></svg>
+    <div class="mano abs hw" id="nunca" style="left:610px;top:884px;font-size:52px;color:var(--ambar)">(nunca rechaza sola)</div>
+    <div class="mano abs hw" id="lee" style="left:1060px;top:300px;font-size:104px">La máquina lee.</div>
+    <div class="mano abs hw" id="decides" style="left:1060px;top:440px;font-size:132px;color:var(--teal-osc)">Tú decides.</div>
+    <div class="aviso" id="aviso" style="left:1060px;top:640px"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#3fd6c0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>Aprobado por una persona</div>
+    <svg class="cursor" id="cursor" viewBox="0 0 24 24"><path d="M4 2 L4 20 L9 15.5 L12.5 22.5 L15.5 21 L12 14 L19 14 Z" fill="#0b1f26" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  </div>
+
+  <!-- 6 · Despedida -->
+  <div class="escena" id="e6">
+    <div class="hoja" id="hoja6">
+      <div class="mano abs hw" id="carino" style="left:150px;top:96px;font-size:80px">Con cariño,</div>
+      <div class="mano abs hw" id="equipo" style="left:150px;top:214px;font-size:80px;color:var(--teal-osc)">el equipo de SIPRA Prácticas</div>
+      <div class="abs" id="firmaLogo" style="left:150px;top:360px;display:flex;align-items:center;gap:20px">
+        <svg width="76" height="76" viewBox="0 0 48 48"><use href="#logo"/></svg>
+        <span style="font:600 32px Geist;color:var(--tinta)">CUN · Fábrica de Software</span>
+      </div>
+      <div class="mano abs hw" id="pd" style="left:150px;top:566px;font-size:54px;color:var(--cafe)">P.D.: hecha a mano y con 3.984 pruebas.</div>
+      <svg class="abs" id="corazon" style="left:1130px;top:560px" width="72" height="72" viewBox="0 0 90 90"><path id="corP" d="M45 76 C 18 56, 8 40, 14 26 C 20 12, 40 12, 45 30 C 50 12, 70 12, 76 26 C 82 40, 72 56, 45 76" fill="none" stroke="#c98a2b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const p = (t, a, b) => cl((t - a) / (b - a));
+const suave = (x) => 0.5 - 0.5 * Math.cos(Math.PI * cl(x));          // ease in-out seno
+const sale = (x) => 1 - Math.pow(1 - cl(x), 3);                       // ease out
+const asent = (x) => { x = cl(x); const c = 1.2; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); }; // leve rebote
+
+// Copia del isotipo para la firma: <use href="#logo"> apunta al <svg>, así que se clona el contenido.
+document.querySelector('#firmaLogo svg').innerHTML = $('logo').innerHTML.replace('id="m"', 'id="m2"').replaceAll('url(#m)', 'url(#m2)');
+
+// Documentos de la pila
+const DOCS = [
+  ['Certificado de afiliación a EPS', -9, -330, 14], ['Certificado de afiliación a ARL', 7, 330, 22],
+  ['RUT de la empresa', -4, -170, 4], ['Cámara de Comercio', 11, 175, 30], ['Acta de inicio', -14, -480, 40],
+  ['Plan de práctica', 13, 485, 8], ['Formato de seguimiento', 2, 0, 18],
+];
+$('pila').innerHTML = DOCS.map((d, i) => `<div class="doc" id="d${i}"><div class="t">${d[0]}</div>${'<div class="l"></div>'.repeat(6)}<div class="l" style="width:60%"></div><div class="sello"></div><div class="firma">~ firma</div></div>`).join('');
+
+// Nodos de la línea Document signal (etiquetas del corpus sintético de la Mesa)
+const NODOS = ['Certificado de afiliación a EPS', 'Acta de inicio', 'Certificado de afiliación a ARL', 'Documento del plan de práctica', 'Formato de seguimiento', 'Carta de finalización'];
+const xN = (i) => 56 + 70 + i * ((1540 - 112 - 330 - 140) / 5);
+const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+const PUNTOS = '<svg viewBox="0 0 24 24" fill="#8f5600"><circle cx="6" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="18" cy="12" r="2.2"/></svg>';
+$('nodos').innerHTML = NODOS.map((n, i) => `
+  <div class="nodo" id="n${i}" style="left:${xN(i)}px"><div id="ni${i}" style="width:30px;height:30px">${i < 5 ? CHECK : PUNTOS}</div></div>
+  <div class="rot" style="left:${xN(i)}px">${n}</div>
+  <div class="est" id="es${i}" style="left:${xN(i)}px;color:#45606e">Pendiente</div>`).join('');
+
+// Longitudes de trazos dibujados a mano
+const trazos = ['subP', 'flechaP', 'circP', 'corP'].map((id) => { const el = $(id); const L = el.getTotalLength(); el.style.strokeDasharray = L; return [el, L]; });
+const dibuja = (i, x) => { const [el, L] = trazos[i]; el.style.strokeDashoffset = L * (1 - suave(x)); };
+
+// Escritura a mano: revela de izquierda a derecha
+function escribe(id, t0, dur) {
+  const x = suave(p(TT, t0, t0 + dur));
+  $(id).style.clipPath = `inset(-30% ${((1 - x) * 100).toFixed(2)}% -30% -2%)`;
+  $(id).style.opacity = x > 0 ? 1 : 0;
+}
+function aparece(el, t0, dur, dy = 24) { const x = sale(p(TT, t0, t0 + dur)); el.style.opacity = x; el.style.transform = `translateY(${(1 - x) * dy}px)`; return x; }
+function visible(id, a, b) { $(id).style.display = TT >= a && TT < b ? 'block' : 'none'; }
+function salida(id, t0, dur = .45) { const x = suave(p(TT, t0, t0 + dur)); $(id).style.opacity = 1 - x; $(id).style.transform = `translateY(${-x * 18}px)`; }
+
+let TT = 0;
+function render(t) {
+  TT = t;
+  // Fondo vivo y lento
+  $('ac1').style.transform = `translate(${-200 + 90 * Math.sin(t * .21)}px, ${-160 + 60 * Math.cos(t * .17)}px)`;
+  $('ac2').style.transform = `translate(${1250 + 80 * Math.cos(t * .19)}px, ${560 + 70 * Math.sin(t * .23)}px)`;
+  $('ac3').style.transform = `translate(${780 + 140 * Math.sin(t * .13)}px, ${720 + 40 * Math.sin(t * .29)}px)`;
+
+  visible('e1', 0, 4.35); visible('e2', 3.75, 8.3); visible('e3', 7.9, 10.95); visible('e4', 10.5, 15.4); visible('e5', 15.0, 19.2); visible('e6', 18.9, 99);
+
+  // ── 1 · Carta (0 – 3,75)
+  {
+    const ent = sale(p(t, 0, .9));
+    const out = suave(p(t, 3.75, 4.35));
+    $('hoja1').style.opacity = ent * (1 - out);
+    $('hoja1').style.transform = `translate(${out * -120}px, ${(1 - ent) * 40 + out * 30}px) rotate(${-1.4 + .35 * Math.sin(t * .8) - out * 4}deg)`;
+    escribe('fecha', .15, .75); escribe('sal1', .45, .75); escribe('sal2', 1.05, .75); dibuja(0, p(t, 1.8, 2.4));
+  }
+
+  // ── 2 · Cientos (3,75 – 7,5)
+  {
+    escribe('c1', 4.3, .7); escribe('c2', 5.05, .7);
+    const fuera = suave(p(t, 7.5, 7.95));
+    $('c1').style.opacity *= 1 - fuera; $('c2').style.opacity *= 1 - fuera;
+    DOCS.forEach((d, i) => {
+      const t0 = 4.3 + i * .375;                     // se posan en corcheas
+      const x = sale(p(t, t0, t0 + 1.1));
+      const meceo = Math.sin(t * 1.1 + i) * 1.2 * (1 - x * .7);
+      const disp = suave(p(t, 7.5, 8.25));           // se dispersan al revelar
+      const dir = d[2] === 0 ? (i % 2 ? 1 : -1) : Math.sign(d[2]);
+      const el = $('d' + i);
+      el.style.left = (960 - 150 + d[2] * .62) + 'px';
+      el.style.top = (560 + d[3] + (1 - x) * 260 + disp * 120) + 'px';
+      el.style.transform = `translateX(${disp * dir * 700}px) rotate(${d[1] * (0.6 + .4 * x) + (1 - x) * d[1] * 2 + meceo + disp * dir * 25}deg)`;
+      el.style.opacity = cl(x * 2.2) * (1 - disp);
+      el.style.zIndex = i;
+    });
+  }
+
+  // ── 3 · Revelación (7,5 – 10,5)
+  {
+    const l = sale(p(t, 7.95, 8.85));
+    $('logo').style.opacity = l;
+    $('logo').style.transform = `scale(${.86 + .14 * l}) rotate(${(1 - l) * -12}deg)`;
+    aparece($('titulo'), 8.25, .8, 30);
+    escribe('pensando', 8.75, .7);
+    aparece($('nombre'), 9.0, .7, 16);
+    if (t > 10.35) ['logo', 'titulo', 'pensando', 'nombre'].forEach((id) => salida(id, 10.35, .45));
+  }
+
+  // ── 4 · Mesa (10,5 – 15)
+  {
+    const ent = sale(p(t, 10.65, 11.4));
+    const out = suave(p(t, 14.85, 15.4));
+    $('mesa').style.opacity = ent * (1 - out);
+    $('mesa').style.transform = `translateY(${(1 - ent) * 50 - out * 30}px) rotate(${.25 * Math.sin(t * .5)}deg)`;
+    let cuenta = 0;
+    NODOS.forEach((_, i) => {
+      const t0 = 11.625 + i * .375;
+      const x = p(t, t0, t0 + .45);
+      const nodo = $('n' + i), ico = $('ni' + i), es = $('es' + i);
+      if (i < 5) {
+        if (x > 0) cuenta++;
+        const lleno = x > 0;
+        nodo.style.background = lleno ? `rgba(7,159,154,${cl(x * 2)})` : '#fff';
+        nodo.style.borderColor = lleno ? '#079f9a' : '#9fb6c2';
+        ico.style.opacity = cl(x * 2); ico.style.transform = `scale(${.4 + .6 * asent(x)})`;
+        es.textContent = lleno ? 'Aprobado' : 'Pendiente'; es.style.color = lleno ? '#0a7366' : '#45606e';
+      } else {
+        const lleno = x > 0;
+        nodo.style.background = lleno ? `rgba(242,169,59,${.22 * cl(x * 2)})` : '#fff';
+        nodo.style.borderColor = lleno ? '#c98a2b' : '#9fb6c2';
+        nodo.style.outline = lleno ? `2px solid rgba(201,138,43,.35)` : "none"; nodo.style.outlineOffset = `${6 + 3 * Math.sin(t * 2)}px`;
+        ico.style.opacity = cl(x * 2); ico.style.transform = `scale(${.4 + .6 * asent(x)})`;
+        es.textContent = lleno ? 'Requiere revisión' : 'Pendiente'; es.style.color = lleno ? '#8f5600' : '#45606e';
+      }
+    });
+    $('cuenta').textContent = cuenta;
+    $('lineaOk').style.width = (suave(p(t, 11.6, 13.35)) * 100 * (xN(4) - 56) / (1540 - 56 - 330 - 56)) + '%';
+    dibuja(1, p(t, 11.3, 11.9));
+    escribe('nota', 11.55, 1.0);
+    ['flecha', 'nota'].forEach((id) => { $(id).style.opacity = (id === 'flecha' ? 1 : $(id).style.opacity) * (1 - out); });
+  }
+
+  // ── 5 · Tú decides (15 – 18,75)
+  {
+    const ent = sale(p(t, 15.15, 15.85));
+    const out = suave(p(t, 18.75, 19.2));
+    $('insp').style.opacity = ent * (1 - out);
+    $('insp').style.transform = `translateY(${(1 - ent) * 50}px) rotate(${-.3 + .2 * Math.sin(t * .6)}deg)`;
+    escribe('lee', 15.45, .65); escribe('decides', 16.05, .6);
+    dibuja(2, p(t, 16.7, 17.35));
+    escribe('nunca', 17.05, .55);
+    // Cursor: entra, se posa en Aprobar y hace clic en el tiempo 24 (18,0 s)
+    const c = suave(p(t, 16.9, 17.85));
+    const cx = 1500 + (362 - 1500) * c, cy = 1020 + (792 - 1020) * c + Math.sin(c * Math.PI) * -60;
+    $('cursor').style.left = cx + 'px'; $('cursor').style.top = cy + 'px';
+    $('cursor').style.opacity = cl(p(t, 16.85, 17.1)) * (1 - out);
+    const clic = p(t, 18.0, 18.2);
+    const presion = clic > 0 && clic < 1 ? Math.sin(clic * Math.PI) : 0;
+    $('bAprobar').style.transform = `translateY(${presion * 3}px) scale(${1 - presion * .04})`;
+    $('cursor').style.transform = `scale(${1 - presion * .15})`;
+    const av = sale(p(t, 18.1, 18.5));
+    $('aviso').style.opacity = av * (1 - out); $('aviso').style.transform = `translateY(${(1 - av) * 20}px)`;
+    ['lee', 'decides', 'nunca'].forEach((id) => { $(id).style.opacity *= (1 - out); });
+    $('circulo').style.opacity = 1 - out;
+  }
+
+  // ── 6 · Despedida (18,75 – 24)
+  {
+    const ent = sale(p(t, 18.9, 19.7));
+    $('hoja6').style.opacity = ent;
+    $('hoja6').style.transform = `translate(${(1 - ent) * 120}px, ${(1 - ent) * 30}px) rotate(${1.1 + .3 * Math.sin(t * .7) + (1 - ent) * 4}deg)`;
+    escribe('carino', 19.3, .6); escribe('equipo', 19.85, .85);
+    aparece($('firmaLogo'), 20.55, .6, 14);
+    escribe('pd', 20.95, .9); dibuja(3, p(t, 21.85, 22.4));
+  }
+}
+window.render = render;
+window.listo = document.fonts.ready.then(() => document.fonts.load('80px Hand')).then(() => document.fonts.load('600 30px Geist')).then(() => document.fonts.load('500 20px GeistMono')).then(() => { render(0); return true; });
+</script>
+</body>
+</html>

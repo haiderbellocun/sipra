@@ -62,14 +62,14 @@ const obligacion = (tipo: TipoObligacion, estado: EstadoObligacion): DatosObliga
   evidenciaDocumentoId: null, observacion: null, creadaEn: dia('2026-08-01'), actualizadaEn: dia('2026-08-01'),
 });
 
-describe('G5 · permisos: solo coordinación y analista modifican la práctica', () => {
-  it.each([Rol.COORDINADOR, Rol.ANALISTA])('%s puede modificar', async (rol) => {
+describe('G5 · permisos: coordinación, analista y administración modifican los datos de la práctica', () => {
+  it.each([Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR])('%s puede modificar', async (rol) => {
     const { caso, estado } = montar();
     await caso.modificarPractica('practica-1', { cargo: 'Analista junior', justificacion: JUST }, actorDe(rol));
     expect(estado().cargo).toBe('Analista junior');
   });
 
-  it.each([Rol.ADMINISTRADOR, Rol.DIRECTOR, Rol.TUTOR, Rol.AUXILIAR, Rol.ESTUDIANTE, Rol.EMPRESA, Rol.EXTENSION])('%s → 403 (sin guardar ni auditar)', async (rol) => {
+  it.each([Rol.DIRECTOR, Rol.TUTOR, Rol.AUXILIAR, Rol.ESTUDIANTE, Rol.EMPRESA, Rol.EXTENSION])('%s → 403 en datos y en anular (sin guardar ni auditar)', async (rol) => {
     const { caso, guardados, auditorias } = montar();
     const actor = actorDe(rol, rol === Rol.ESTUDIANTE ? { id: 'estudiante-1' } : rol === Rol.EMPRESA ? { empresaId: 'empresa-a' } : {});
     await expect(caso.modificarPractica('practica-1', { cargo: 'X cargo', justificacion: JUST }, actor)).rejects.toBeInstanceOf(ForbiddenException);
@@ -118,7 +118,9 @@ describe('G5 · edición controlada', () => {
     const { caso, estado, auditorias, actas } = montar({ tipoRemuneracion: 'remunerada', salario: 1_300_000 });
     await caso.modificarPractica('practica-1', { tipoRemuneracion: 'no_remunerada', responsableArl: 'cun', justificacion: JUST }, analista);
     expect(estado()).toMatchObject({ tipoRemuneracion: 'no_remunerada', salario: null, responsableArlPractica: 'cun' });
-    expect(auditorias[0].metadatos?.cambios).toMatchObject({ salario: { de: 1_300_000, a: null } });
+    // El salario es dato personal: la auditoría registra QUE cambió, nunca el valor.
+    expect(auditorias[0].metadatos?.cambios).toMatchObject({ salario: { datoPersonal: true } });
+    expect(JSON.stringify(auditorias[0].metadatos)).not.toContain('1300000');
     expect(actas[0]).toEqual({ remuneracion: { de: 'remunerada', a: 'no_remunerada' }, responsableArl: { de: 'empresa', a: 'cun' } });
   });
 });
@@ -189,9 +191,10 @@ describe('G5 · estados operativos', () => {
     for (const e of Object.values(EstadoPractica)) expect(ESTADO_OPERATIVO[e]).toBe(sgp[EQUIVALENCIA_SGP[e]]);
   });
 
-  it('Inscrito: no hay retroceso desde una práctica avanzada', async () => {
-    const { caso } = montar({ estado: EstadoPractica.ACTIVA, arlVerificada: true, arlFechaAfiliacion: dia('2026-08-10') });
-    await expect(caso.cambiarEstadoOperativo('practica-1', { destino: 'inscrito', justificacion: JUST }, coord)).rejects.toThrow(/No se retrocede/);
+  it('Inscrito: coordinación y analista no retroceden (solo administración)', async () => {
+    const { caso, guardados } = montar({ estado: EstadoPractica.ACTIVA, arlVerificada: true, arlFechaAfiliacion: dia('2026-08-10') });
+    await expect(caso.cambiarEstadoOperativo('practica-1', { destino: 'inscrito', justificacion: JUST }, coord)).rejects.toThrow(/Solo administración retrocede/);
+    expect(guardados()).toBe(0);
   });
 
   it('En práctica con ARL correcta: recorre documentación → validación → activa, auditado y anotado', async () => {
@@ -250,7 +253,7 @@ describe('G5 · estados operativos', () => {
     await expect(caso.cambiarEstadoOperativo('practica-1', { destino: 'en_practica', justificacion: JUST }, coord)).rejects.toThrow(/ya terminó/);
   });
 
-  it('proyección: destinos con disponibilidad y motivo SOLO para quien modifica; admin y director ven el estado sin acciones', async () => {
+  it('proyección: destinos con disponibilidad y motivo SOLO para quien gobierna; el director ve el estado sin acciones', async () => {
     const { caso } = montar({ arlVerificada: false });
     const c = await caso.obtener('practica-1', coord);
     expect(c.gobierno?.estadoOperativo).toBe('inscrito');
@@ -258,9 +261,10 @@ describe('G5 · estados operativos', () => {
     expect(enPractica.disponible).toBe(false);
     expect(enPractica.motivo).toMatch(/afiliación/);
     expect(c.gobierno!.destinos.find((d) => d.estado === 'anulado')!.disponible).toBe(true);
-    for (const rol of [Rol.ADMINISTRADOR, Rol.DIRECTOR]) {
-      const r = await caso.obtener('practica-1', actorDe(rol));
-      expect(r.gobierno).toMatchObject({ estadoOperativo: 'inscrito', puedeModificar: false, destinos: [] });
-    }
+    expect(c.gobierno!.destinos.map((d) => d.estado)).not.toContain('inscrito');
+    const director = await caso.obtener('practica-1', actorDe(Rol.DIRECTOR));
+    expect(director.gobierno).toMatchObject({ estadoOperativo: 'inscrito', puedeModificar: false, destinos: [] });
+    const admin = await caso.obtener('practica-1', actorDe(Rol.ADMINISTRADOR));
+    expect(admin.gobierno).toMatchObject({ puedeModificar: true, permisos: { estado: true, fechas: true, datos: true, amplia: true } });
   });
 });

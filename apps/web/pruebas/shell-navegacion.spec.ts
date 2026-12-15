@@ -78,10 +78,10 @@ describe('Navegación · grupos, orden y visibilidad por perfil', () => {
     for (const rol of ROLES) for (const g of navegacionPara(rol)) assert.ok(g.items.length > 0, `${rol}/${g.id}`);
   });
   it('estudiante: menú pequeño, sin infraestructura administrativa', () => {
-    assert.deepEqual(etiquetas('estudiante'), ['Inicio', 'Prácticas', 'Registrar mi práctica', 'Solicitud de ARL', 'Bolsa de empleo', 'PQRS', 'Ayuda']);
+    assert.deepEqual(etiquetas('estudiante'), ['Inicio', 'Prácticas', 'Registrar mi práctica', 'Solicitud de ARL', 'Ayuda']);
   });
   it('director: lectura institucional y gobierno (G1), sin operación ni validación', () => {
-    assert.deepEqual(etiquetas('director'), ['Inicio', 'Prácticas', 'Cumplimiento', 'Bolsa de empleo', 'Reportes', 'Gestión de periodos', 'Gestión de usuarios', 'Ayuda']);
+    assert.deepEqual(etiquetas('director'), ['Inicio', 'Prácticas', 'Cumplimiento', 'Reportes', 'Gestión de periodos', 'Gestión de usuarios', 'Ayuda']);
   });
   it('administrador: sin «Registrar mi práctica»; con Gestión completa y Auditoría', () => {
     const e = etiquetas('administrador');
@@ -91,6 +91,16 @@ describe('Navegación · grupos, orden y visibilidad por perfil', () => {
   it('coordinador y analista: mismas herramientas operativas (G5/G6 se deciden dentro de Prácticas)', () => {
     assert.deepEqual(etiquetas('coordinador'), etiquetas('analista'));
     assert.deepEqual(grupos('coordinador'), ['principal', 'operacion', 'analisis', 'validacion', 'soporte']);
+  });
+  it('sin Empresas, Bolsa de empleo ni PQRS (se usan SISE y Camiticket): ni menú, ni ruta, ni enlace', () => {
+    for (const rol of ROLES) {
+      const e = etiquetas(rol);
+      for (const quitado of ['Empresas', 'Bolsa de empleo', 'PQRS']) assert.ok(!e.includes(quitado), `${rol}: ${quitado}`);
+    }
+    for (const r of ['pqrs', 'bolsa', 'empresas']) assert.doesNotMatch(rutas, new RegExp(`path: '${r}'`));
+    for (const f of ['features/inicio/inicio.component.ts', 'features/ayuda/ayuda.component.ts']) {
+      assert.doesNotMatch(src(f), /routerLink="\/(pqrs|bolsa|empresas)"/, f);
+    }
   });
   it('docente facilitador y auxiliar: Validación documental sí; Gestión no', () => {
     for (const rol of ['tutor', 'auxiliar'] as Rol[]) {

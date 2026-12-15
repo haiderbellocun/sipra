@@ -32,6 +32,7 @@ import { documentoConsultaValido, mensajeErrorConsulta, nombreArchivoPublico } f
     .carta { margin-top: 16px; border-top: 1px solid var(--border-default, var(--borde)); padding-top: 16px; display: grid; gap: 10px; }
     .estado { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; }
     .estado i { width: 10px; height: 10px; border-radius: 50%; background: var(--status-ok, var(--ok, #1f9d55)); }
+    .estado.no-vigente i { background: var(--status-critical, var(--peligro, #c0392b)); }
     dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 14px; }
     dt { color: var(--text-secondary, var(--texto-tenue)); } dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
     .ref { font-family: var(--fuente-mono, monospace); }
@@ -60,13 +61,14 @@ import { documentoConsultaValido, mensajeErrorConsulta, nombreArchivoPublico } f
         @if (mensaje()) { <p class="vacio">{{ mensaje() }}</p> }
         @for (c of cartas(); track c.referencia) {
           <section class="carta" [attr.aria-label]="'Carta ' + c.referencia">
-            <div class="estado"><i aria-hidden="true"></i>Carta de presentación vigente</div>
+            <div class="estado" [class.no-vigente]="c.estado === 'no_vigente'"><i aria-hidden="true"></i>{{ c.estado === 'no_vigente' ? 'Carta de presentación NO vigente: venció su fecha límite' : 'Carta de presentación vigente' }}</div>
             <dl>
               <dt>Estudiante</dt><dd>{{ c.estudiante }}</dd>
               <dt>Programa</dt><dd>{{ c.programa }}</dd>
               <dt>Nivel</dt><dd>{{ c.nivel }}</dd>
               <dt>Modalidad</dt><dd>{{ c.modalidad }}</dd>
               <dt>Fecha de expedición</dt><dd>{{ c.fechaExpedicion }}</dd>
+              @if (c.validaHasta) { <dt>Válida hasta</dt><dd>{{ c.validaHasta }}</dd> }
               <dt>Destinatario</dt><dd>{{ c.destinatario }}</dd>
               <dt>Referencia</dt><dd class="ref">{{ c.referencia }}</dd>
             </dl>

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="es-CO" data-composition-variables='[
+  {"id":"color-ground","type":"color","label":"Fondo","default":"#FBF3E6"},
+  {"id":"color-ink","type":"color","label":"Tinta","default":"#043C43"},
+  {"id":"color-accent","type":"color","label":"Acento","default":"#079F9A"},
+  {"id":"color-sun","type":"color","label":"Ámbar","default":"#F2A93B"}
+]'>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --color-ground: #FBF3E6;
+        --color-ink: #043C43;
+        --color-ink-soft: #3D5A5C;
+        --color-accent: #079F9A;
+        --color-accent-ink: #067F7B;
+        --color-sun: #F2A93B;
+        --color-sun-ink: #8F5600;
+        --color-coral-ink: #B8231F;
+        --font-display: "Nunito";
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--color-ground); }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: var(--font-display); }
+      #fondo { position: absolute; inset: 0; background: radial-gradient(130% 100% at 50% 35%, #FDF8EF 0%, #FBF3E6 55%, #F3E4CC 100%); }
+      .mancha { position: absolute; border-radius: 50%; filter: blur(90px); }
+      #m1 { left: -260px; top: -240px; width: 900px; height: 760px; background: rgba(7, 159, 154, 0.2); }
+      #m2 { left: 1240px; top: 560px; width: 900px; height: 700px; background: rgba(242, 169, 59, 0.24); }
+      #brillo { position: absolute; left: 560px; top: 200px; width: 1100px; height: 760px; border-radius: 50%; filter: blur(110px);
+        background: rgba(242, 169, 59, 0.22); opacity: 0.4; }
+      #grano { position: absolute; inset: 0; opacity: 0.18; mix-blend-mode: multiply; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="57.9" data-width="1920" data-height="1080">
+      <div id="fondo" data-layout-ignore>
+        <div class="mancha" id="m1"></div>
+        <div class="mancha" id="m2"></div>
+        <div id="brillo"></div>
+        <svg id="grano" width="1920" height="1080"><filter id="ruido"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" seed="7"/><feColorMatrix values="0 0 0 0 .45  0 0 0 0 .36  0 0 0 0 .25  0 0 0 .8 0"/></filter><rect width="100%" height="100%" filter="url(#ruido)"/></svg>
+      </div>
+      <div id="s1" data-composition-id="s1" data-composition-src="compositions/s1-papeles.html" data-start="0.0" data-duration="6.9" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="s2" data-composition-id="s2" data-composition-src="compositions/s2-ingreso.html" data-start="6.9" data-duration="6.65" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="s3" data-composition-id="s3" data-composition-src="compositions/s3-arl.html" data-start="13.55" data-duration="7.25" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="s4" data-composition-id="s4" data-composition-src="compositions/s4-eps.html" data-start="20.8" data-duration="7.75" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="s5" data-composition-id="s5" data-composition-src="compositions/s5-decision.html" data-start="28.55" data-duration="7.45" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="s6" data-composition-id="s6" data-composition-src="compositions/s6-adres.html" data-start="36.0" data-duration="8.5" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="s7" data-composition-id="s7" data-composition-src="compositions/s7-mesa.html" data-start="44.5" data-duration="7.15" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="s8" data-composition-id="s8" data-composition-src="compositions/s8-cierre.html" data-start="51.65" data-duration="6.25" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <audio id="musica" class="clip" data-start="0" data-duration="57.9" data-track-index="10" data-volume="1" data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":0.34},{"t":0.28,"v":0.34},{"t":0.5,"v":0.13},{"t":6.516,"v":0.13},{"t":6.796,"v":0.3},{"t":6.98,"v":0.34},{"t":7.2,"v":0.13},{"t":13.173,"v":0.13},{"t":13.453,"v":0.3},{"t":13.63,"v":0.34},{"t":13.85,"v":0.13},{"t":20.442,"v":0.13},{"t":20.722,"v":0.3},{"t":20.88,"v":0.34},{"t":21.1,"v":0.13},{"t":28.204,"v":0.13},{"t":28.484,"v":0.3},{"t":28.63,"v":0.34},{"t":28.85,"v":0.13},{"t":35.613,"v":0.13},{"t":35.893,"v":0.3},{"t":36.08,"v":0.34},{"t":36.3,"v":0.13},{"t":44.151,"v":0.13},{"t":44.431,"v":0.3},{"t":44.58,"v":0.34},{"t":44.8,"v":0.13},{"t":51.307,"v":0.13},{"t":51.587,"v":0.3},{"t":51.73,"v":0.34},{"t":51.95,"v":0.13},{"t":55.171,"v":0.13},{"t":55.451,"v":0.3},{"t":55.771,"v":0.38},{"t":56.3,"v":0.38},{"t":57.9,"v":0.0}]}]}' src="assets/music/happy-beats-business-moves-vol-9-by-ende-dot-app.mp3"></audio>
+      <audio id="vo1" class="clip" data-start="0.5" data-duration="6.016" data-track-index="3" data-volume="1" src="assets/voice/l1.wav"></audio>
+      <audio id="vo2" class="clip" data-start="7.2" data-duration="5.973" data-track-index="3" data-volume="1" src="assets/voice/l2.wav"></audio>
+      <audio id="vo3" class="clip" data-start="13.85" data-duration="6.592" data-track-index="3" data-volume="1" src="assets/voice/l3.wav"></audio>
+      <audio id="vo4" class="clip" data-start="21.1" data-duration="7.104" data-track-index="3" data-volume="1" src="assets/voice/l4.wav"></audio>
+      <audio id="vo5" class="clip" data-start="28.85" data-duration="6.763" data-track-index="3" data-volume="1" src="assets/voice/l5.wav"></audio>
+      <audio id="vo6" class="clip" data-start="36.3" data-duration="7.851" data-track-index="3" data-volume="1" src="assets/voice/l6.wav"></audio>
+      <audio id="vo7" class="clip" data-start="44.8" data-duration="6.507" data-track-index="3" data-volume="1" src="assets/voice/l7.wav"></audio>
+      <audio id="vo8" class="clip" data-start="51.95" data-duration="3.221" data-track-index="3" data-volume="1" src="assets/voice/l8.wav"></audio>
+      <audio id="fx01" class="clip" data-start="0.850" data-duration="0.11" data-track-index="20" data-volume="0.5" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="fx02" class="clip" data-start="1.380" data-duration="0.191" data-track-index="20" data-volume="0.5" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="fx03" class="clip" data-start="1.910" data-duration="0.191" data-track-index="20" data-volume="0.5" src="assets/sfx/interface/drop_003.ogg"></audio>
+      <audio id="fx04" class="clip" data-start="2.440" data-duration="0.11" data-track-index="20" data-volume="0.5" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="fx05" class="clip" data-start="2.970" data-duration="0.191" data-track-index="20" data-volume="0.5" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="fx06" class="clip" data-start="3.500" data-duration="0.191" data-track-index="20" data-volume="0.5" src="assets/sfx/interface/drop_003.ogg"></audio>
+      <audio id="fx07" class="clip" data-start="9.100" data-duration="0.059" data-track-index="20" data-volume="0.7" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="fx08" class="clip" data-start="10.400" data-duration="0.191" data-track-index="20" data-volume="0.45" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="fx09" class="clip" data-start="11.450" data-duration="0.191" data-track-index="20" data-volume="0.45" src="assets/sfx/interface/drop_003.ogg"></audio>
+      <audio id="fx10" class="clip" data-start="16.930" data-duration="0.183" data-track-index="20" data-volume="0.75" src="assets/sfx/impact/impactSoft_medium_001.ogg"></audio>
+      <audio id="fx11" class="clip" data-start="21.600" data-duration="0.601" data-track-index="20" data-volume="0.5" src="assets/sfx/casino/card-slide-1.ogg"></audio>
+      <audio id="fx12" class="clip" data-start="22.650" data-duration="0.059" data-track-index="20" data-volume="0.7" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="fx13" class="clip" data-start="24.150" data-duration="0.266" data-track-index="20" data-volume="0.45" src="assets/sfx/impact/impactWood_light_000.ogg"></audio>
+      <audio id="fx14" class="clip" data-start="24.770" data-duration="0.266" data-track-index="20" data-volume="0.45" src="assets/sfx/impact/impactWood_light_002.ogg"></audio>
+      <audio id="fx15" class="clip" data-start="25.390" data-duration="0.266" data-track-index="20" data-volume="0.45" src="assets/sfx/impact/impactWood_light_000.ogg"></audio>
+      <audio id="fx16" class="clip" data-start="26.010" data-duration="0.266" data-track-index="20" data-volume="0.45" src="assets/sfx/impact/impactWood_light_002.ogg"></audio>
+      <audio id="fx17" class="clip" data-start="34.100" data-duration="0.059" data-track-index="20" data-volume="0.7" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="fx18" class="clip" data-start="34.300" data-duration="0.123" data-track-index="20" data-volume="0.5" src="assets/sfx/interface/bong_001.ogg"></audio>
+      <audio id="fx19" class="clip" data-start="38.200" data-duration="0.059" data-track-index="20" data-volume="0.7" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="fx20" class="clip" data-start="40.900" data-duration="0.601" data-track-index="20" data-volume="0.5" src="assets/sfx/casino/card-slide-1.ogg"></audio>
+      <audio id="fx21" class="clip" data-start="41.000" data-duration="0.11" data-track-index="21" data-volume="0.42" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="fx22" class="clip" data-start="41.530" data-duration="0.191" data-track-index="20" data-volume="0.42" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="fx23" class="clip" data-start="42.060" data-duration="0.191" data-track-index="20" data-volume="0.42" src="assets/sfx/interface/drop_003.ogg"></audio>
+      <audio id="fx24" class="clip" data-start="42.600" data-duration="0.123" data-track-index="20" data-volume="0.6" src="assets/sfx/interface/bong_001.ogg"></audio>
+      <audio id="fx25" class="clip" data-start="46.450" data-duration="0.059" data-track-index="20" data-volume="0.6" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="fx26" class="clip" data-start="46.550" data-duration="0.601" data-track-index="20" data-volume="0.35" src="assets/sfx/casino/card-slide-1.ogg"></audio>
+      <audio id="fx27" class="clip" data-start="47.500" data-duration="0.059" data-track-index="20" data-volume="0.6" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="fx28" class="clip" data-start="47.600" data-duration="0.601" data-track-index="20" data-volume="0.35" src="assets/sfx/casino/card-slide-1.ogg"></audio>
+      <audio id="fx29" class="clip" data-start="48.550" data-duration="0.059" data-track-index="20" data-volume="0.6" src="assets/sfx/ui/mouseclick1.ogg"></audio>
+      <audio id="fx30" class="clip" data-start="48.650" data-duration="0.601" data-track-index="20" data-volume="0.35" src="assets/sfx/casino/card-slide-1.ogg"></audio>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      // Fondo vivo y lento: las manchas de acuarela se desplazan a lo largo de toda la pieza.
+      tl.fromTo("#m1", { x: 0, y: 0 }, { x: 380, y: 160, duration: 57.9, ease: "sine.inOut" }, 0);
+      tl.fromTo("#m2", { x: 0, y: 0 }, { x: -420, y: -140, duration: 57.9, ease: "sine.inOut" }, 0);
+      // Audio-reactivo (sutil): el brillo cálido respira con el RMS de la música, muestreado cada 0.25 s.
+      const RMS = [0.525, 0.493, 0.565, 0.454, 0.555, 0.406, 0.547, 0.442, 0.478, 0.507, 0.587, 0.419, 0.616, 0.318, 0.507, 0.381, 0.32, 0.734, 0.702, 0.694, 0.605, 0.576, 0.552, 0.6, 0.494, 0.618, 0.67, 0.64, 0.528, 0.661, 0.483, 0.504, 0.413, 0.541, 0.386, 0.589, 0.422, 0.51, 0.341, 0.434, 0.56, 0.395, 0.715, 0.664, 0.571, 0.534, 0.672, 0.478, 0.606, 0.387, 0.515, 0.643, 0.643, 0.486, 0.616, 0.397, 0.514, 0.477, 0.398, 0.742, 0.797, 0.469, 0.392, 0.504, 0.445, 0.4, 0.416, 0.574, 0.573, 0.65, 0.558, 0.776, 0.576, 0.688, 0.624, 0.678, 0.587, 0.835, 0.69, 0.818, 0.899, 0.765, 0.778, 0.802, 0.874, 0.797, 0.757, 0.76, 0.909, 0.821, 0.834, 0.651, 0.76, 0.802, 0.957, 0.771, 0.763, 0.771, 0.742, 0.885, 0.998, 0.75, 0.662, 0.774, 0.664, 0.744, 0.584, 0.67, 0.608, 0.699, 0.8, 0.752, 0.694, 0.866, 0.718, 0.733, 0.635, 0.938, 0.614, 0.835, 1.0, 0.682, 0.779, 0.651, 0.797, 0.629, 0.694, 0.69, 0.614, 0.638, 0.651, 0.595, 0.504, 0.491, 0.576, 0.658, 0.71, 0.722, 0.672, 0.741, 0.765, 0.715, 0.675, 0.792, 0.861, 0.882, 0.797, 0.843, 0.829, 0.85, 0.738, 0.914, 0.89, 0.843, 0.877, 0.944, 0.778, 0.87, 0.814, 0.813, 0.76, 0.792, 0.862, 0.851, 0.848, 0.774, 0.848, 0.862, 0.853, 0.59, 0.69, 0.685, 0.81, 0.61, 0.731, 0.592, 0.659, 0.702, 0.776, 0.774, 0.891, 0.768, 0.912, 0.917, 0.843, 0.92, 0.875, 0.845, 0.835, 0.91, 0.755, 0.842, 0.773, 0.722, 0.869, 0.81, 0.776, 0.762, 0.709, 0.667, 0.659, 0.558, 0.547, 0.39, 0.27, 0.424, 0.435, 0.192, 0.354, 0.52, 0.424, 0.272, 0.384, 0.293, 0.373, 0.282, 0.288, 0.346, 0.384, 0.424, 0.354, 0.182, 0.389, 0.403, 0.15, 0.413, 0.499, 0.47, 0.274, 0.363, 0.318, 0.386];
+      RMS.forEach(function (r, i) {
+        tl.to("#brillo", { opacity: 0.25 + r * 0.55, scale: 0.97 + r * 0.06, duration: 0.25, ease: "sine.inOut" }, i * 0.25);
+      });
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

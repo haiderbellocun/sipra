@@ -1,0 +1,70 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/geist.woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; font-family: "Nunito", sans-serif; color: var(--color-ink); }
+    .s7-etq { position: absolute; left: 150px; top: 120px; display: flex; align-items: center; gap: 14px; font: 800 30px "Nunito"; }
+    .s7-etq i { width: 14px; height: 14px; border-radius: 50%; background: var(--color-sun); display: block; }
+    .s7-mesa { position: absolute; left: 150px; top: 200px; width: 1180px; height: 700px; background: #fffdf8; border-radius: 34px; padding: 44px 50px;
+      box-shadow: 0 34px 70px -24px rgba(90, 60, 25, 0.35), 0 2px 8px rgba(90, 60, 25, 0.1); font-family: "Geist"; color: #0b1f26; }
+    .s7-cab { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+    .s7-cab h3 { font: 700 40px "Geist"; margin: 0; }
+    .s7-tomar { height: 72px; padding: 0 30px; border-radius: 14px; background: #0a6e8f; color: #fff; display: inline-flex; align-items: center; font: 700 28px "Geist"; }
+    .s7-res { font: 500 28px "Geist"; color: #45606e; margin-bottom: 14px; }
+    .s7-res b { color: #0b1f26; font-variant-numeric: tabular-nums; }
+    .s7-fila { position: relative; display: grid; grid-template-columns: 1fr 210px 330px; align-items: center; height: 96px; padding: 0 24px; border-radius: 18px;
+      border-bottom: 2px solid rgba(7, 25, 35, 0.07); font: 500 30px "Geist"; }
+    .s7-fila .n { font-weight: 650; }
+    .s7-fila .t { color: #45606e; font-size: 28px; }
+    .s7-fila .r { justify-self: end; display: inline-flex; align-items: center; gap: 10px; padding: 8px 18px; border-radius: 999px; font: 700 28px "Geist"; color: #0b1f26; }
+    .s7-equipo { position: absolute; left: 1420px; top: 250px; display: grid; gap: 34px; }
+    .s7-p { display: flex; align-items: center; gap: 22px; font: 800 40px "Nunito"; color: var(--color-ink); }
+    .s7-av { width: 96px; height: 96px; border-radius: 50%; display: grid; place-items: center; font: 900 34px "Nunito"; color: #fff; }
+    .s7-frase { position: absolute; left: 1420px; top: 760px; font: 900 64px/1.08 "Nunito"; letter-spacing: -0.01em; }
+    .s7-frase b { color: var(--color-accent-ink); font-weight: 900; }
+  </style>
+  <div id="root" data-composition-id="s7" data-width="1920" data-height="1080">
+    <div class="s7-etq" id="s7-etq"><i></i>La Mesa de validación</div>
+    <div class="s7-mesa" id="s7-mesa">
+      <div class="s7-cab"><h3>Mesa de validación de EPS</h3><div class="s7-tomar" id="s7-tomar">Tomar siguiente</div></div>
+      <div class="s7-res">Reservas vigentes: <b id="s7-n0">0</b><b id="s7-n1">1</b><b id="s7-n2">2</b><b id="s7-n3">3</b></div>
+      <div class="s7-fila" id="s7-f1"><span class="n">Estudiante Ejemplo 0412</span><span class="t">Cotizante</span><span class="r" id="s7-r1" style="background:#d6efec">Reservado · Tú</span></div>
+      <div class="s7-fila" id="s7-f2"><span class="n">Estudiante Ejemplo 0188</span><span class="t">Beneficiario</span><span class="r" id="s7-r2" style="background:#fbe6c4">Reservado · Caro</span></div>
+      <div class="s7-fila" id="s7-f3"><span class="n">Estudiante Ejemplo 0351</span><span class="t">Cotizante</span><span class="r" id="s7-r3" style="background:#fde0dc">Reservado · Andrés</span></div>
+      <div class="s7-fila"><span class="n">Estudiante Ejemplo 0274</span><span class="t">Cotizante</span><span class="r" style="color:#45606e">Sin asignar</span></div>
+      <div class="s7-fila"><span class="n">Estudiante Ejemplo 0096</span><span class="t">Subsidiado</span><span class="r" style="color:#45606e">Sin asignar</span></div>
+    </div>
+    <div class="s7-equipo">
+      <div class="s7-p" id="s7-p1"><div class="s7-av" style="background:#067f7b">Tú</div>Tú</div>
+      <div class="s7-p" id="s7-p2"><div class="s7-av" style="background:#c47a12">C</div>Caro</div>
+      <div class="s7-p" id="s7-p3"><div class="s7-av" style="background:#c2453c">A</div>Andrés</div>
+    </div>
+    <div class="s7-frase" id="s7-frase">Nadie se pisa<br><b>con nadie.</b></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#s7-etq", { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.6, ease: "back.out(1.6)" }, 0.1);
+      tl.fromTo("#s7-mesa", { opacity: 0, y: 70, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.8, ease: "back.out(1.4)" }, 0.05);
+      tl.set(["#s7-n1", "#s7-n2", "#s7-n3"], { display: "none" }, 0);
+      tl.set(["#s7-r1", "#s7-r2", "#s7-r3"], { opacity: 0 }, 0);
+      ["#s7-p1", "#s7-p2", "#s7-p3"].forEach(function (id, i) {
+        tl.fromTo(id, { opacity: 0, x: 60 }, { opacity: 1, x: 0, duration: 0.6, ease: "back.out(1.8)" }, 0.55 + i * 0.18);
+      });
+      // beat-grid (tiempos alternos, ~1,05 s): cada quien pulsa «Tomar siguiente» y recibe su caso
+      [1, 2, 3].forEach(function (k, i) {
+        const t = 1.95 + i * 1.05;
+        tl.to("#s7-p" + k, { scale: 1.12, duration: 0.15, ease: "power2.out" }, t);
+        tl.to("#s7-p" + k, { scale: 1, duration: 0.45, ease: "back.out(2.5)" }, t + 0.15);
+        tl.to("#s7-tomar", { scale: 0.95, duration: 0.08 }, t);
+        tl.to("#s7-tomar", { scale: 1, duration: 0.3, ease: "back.out(2.4)" }, t + 0.08);
+        tl.fromTo("#s7-r" + k, { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.5, ease: "back.out(2.2)" }, t + 0.1);
+        tl.set("#s7-n" + (k - 1), { display: "none" }, t + 0.1);
+        tl.set("#s7-n" + k, { display: "inline" }, t + 0.1);
+      });
+      // «Nadie se pisa con nadie»
+      tl.fromTo("#s7-frase", { opacity: 0, y: 40, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.6, ease: "back.out(1.7)" }, 4.65);
+      tl.to(["#s7-mesa", ".s7-equipo", "#s7-frase", "#s7-etq"], { opacity: 0, y: -40, duration: 0.3, ease: "power3.in", stagger: 0.03 }, 6.8);
+      window.__timelines["s7"] = tl;
+    })();
+  </script>
+</template>

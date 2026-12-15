@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { Rol } from '@core/models/modelos';
 import {
-  TEXTO_CONFIRMACION, etiquetaArl, etiquetaEstado, nombreArchivo, puedeEmitirCarta, rutaVerificacion, solicitudDesde,
+  TEXTO_CONFIRMACION, estadoVisible, etiquetaArl, etiquetaEstado, nombreArchivo, puedeEmitirCarta, rutaVerificacion, solicitudDesde,
 } from '../src/app/features/registro/carta-presentacion.util';
 
 // Carta de presentación digital (presentación). El servidor emite, valida y firma con su referencia.
@@ -32,6 +32,15 @@ describe('Carta · quién emite y qué se envía', () => {
     assert.equal(etiquetaArl('cun'), 'La CUN');
     assert.equal(etiquetaArl(null), 'Se define al registrar la práctica');
     assert.deepEqual(['vigente', 'reemplazada', 'anulada'].map((e) => etiquetaEstado(e as never)), ['Vigente', 'Reemplazada', 'Anulada']);
+  });
+  it('vigencia por fecha: una carta vigente pasada su fecha límite se muestra «No vigente»; anulada/reemplazada prevalecen', () => {
+    assert.deepEqual(estadoVisible({ estado: 'vigente', vigencia: 'no_vigente' }), { clase: 'no_vigente', texto: 'No vigente' });
+    assert.deepEqual(estadoVisible({ estado: 'vigente', vigencia: 'vigente' }), { clase: 'vigente', texto: 'Vigente' });
+    assert.deepEqual(estadoVisible({ estado: 'anulada', vigencia: 'no_vigente' }), { clase: 'anulada', texto: 'Anulada' });
+  });
+  it('la expedición no depende de ventana: no se marca «(ventana cerrada)» ni se elige el periodo por ella', () => {
+    assert.doesNotMatch(comp, /ventana cerrada/);
+    assert.doesNotMatch(comp, /abiertas\.carta_presentacion/);
   });
   it('nombre de archivo comprensible y seguro', () => {
     assert.equal(nombreArchivo({ estudianteDocumento: '1000000001', generadaEn: '2026-11-18T15:00:00Z', id: 'abc' }), 'Carta_presentacion_1000000001_2026-11-18.pdf');
@@ -65,7 +74,7 @@ describe('Carta · flujo en Registro FUR y cartas', () => {
   });
   it('historial compacto (fecha · REF · modalidad · estado · PDF), sin tabla', () => {
     assert.match(plantilla, /REF \{\{ c\.referencia \}\}/);
-    assert.match(plantilla, /\{\{ estado\(c\.estado\) \}\}/);
+    assert.match(plantilla, /@let ev = estadoDe\(c\);[\s\S]*?\{\{ ev\.texto \}\}/);
     assert.doesNotMatch(plantilla, /<table/);
   });
   it('OnPush, sin overflow en móvil (rejillas fluidas y textos que parten)', () => {

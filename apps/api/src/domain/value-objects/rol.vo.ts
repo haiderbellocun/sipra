@@ -155,10 +155,37 @@ export function rolesGestionablesPor(actor: { readonly rol: Rol }): readonly Rol
 }
 
 /**
- * Cambio de modalidad y modificación de la información de la práctica (preparada para G5;
- * todavía no la consume ninguna ruta): EXCLUSIVAMENTE coordinador y analista. Ni
- * administrador, ni director, ni docente, ni auxiliar, ni estudiante.
+ * Gobierno de la práctica (G5, ampliado tras la validación con usuarios, dic. 2026). Matriz:
+ *
+ * | Acción                                                        | Docente* | Coord./Analista | Admin |
+ * |---------------------------------------------------------------|:--------:|:---------------:|:-----:|
+ * | Fechas de inicio y fin                                        |    ✓     |        ✓        |   ✓   |
+ * | Estado: En práctica, Reprobado, Cerrado (reglas normales)     |    ✓     |        ✓        |   ✓   |
+ * | Estado: Anulado                                               |          |        ✓        |   ✓   |
+ * | Vacante/FUR, remuneración, responsable ARL, modalidad         |          |        ✓        |   ✓   |
+ * | Periodo, empresa, docente asignado, horas, nota (edición amplia) |       |                 |   ✓   |
+ * | Retroceso a «Inscrito» (desde En práctica, Reprobado, Cerrado)|          |                 |   ✓   |
+ * | Cierre excepcional sin el 100 % documental (con motivo)       |          |                 |   ✓   |
+ *
+ * (*) Solo sobre las prácticas que tiene ASIGNADAS (lo verifica el caso de uso) y nunca desde un estado final.
+ * Dirección, auxiliar, extensión, empresa y estudiante no gobiernan prácticas. La compuerta ARL y las demás reglas de
+ * dominio aplican a TODOS, también al administrador. Todo cambio exige motivo y queda en la auditoría inmutable.
  */
 export function puedeModificarPractica(actor: { readonly rol: Rol }): boolean {
-  return esCoordinacionOperativa(actor);
+  return esCoordinacionOperativa(actor) || actor.rol === Rol.ADMINISTRADOR;
+}
+
+/** Estados (Inscrito por retroceso solo admin; En práctica, Reprobado, Cerrado) y fechas: además el docente facilitador. */
+export function puedeCambiarEstadoPractica(actor: { readonly rol: Rol }): boolean {
+  return puedeModificarPractica(actor) || actor.rol === Rol.TUTOR;
+}
+
+/** Fechas de inicio y finalización: los mismos perfiles que cambian el estado. */
+export function puedeCorregirFechasPractica(actor: { readonly rol: Rol }): boolean {
+  return puedeCambiarEstadoPractica(actor);
+}
+
+/** Edición amplia (periodo, empresa, docente, horas, nota), retroceso a «Inscrito» y cierre excepcional: solo administración. */
+export function puedeGobernarPracticaAmpliamente(actor: { readonly rol: Rol }): boolean {
+  return actor.rol === Rol.ADMINISTRADOR;
 }

@@ -110,8 +110,12 @@ import { puedeDistribuir } from './distribucion-docentes.util';
     .meta { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text-secondary); }
     .meta .cod, .sub .cod { color: var(--text-muted); }
     .sub { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text-secondary); }
-    .disparo { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--peligro); }
-    .disparo::before { content: ""; flex: none; width: 12px; height: 1px; background: currentColor; transform: translateY(-3px); }
+    .motivos { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; line-height: 16px; color: var(--text-secondary); max-width: 32ch; }
+    .motivos[data-tono='en_riesgo'] { color: var(--peligro); }
+    .motivos li + li { margin-top: 2px; }
+    .criterios { margin: 0 0 12px; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
+    .criterios summary { cursor: pointer; font-weight: 600; color: var(--text-primary); }
+    .criterios ul { margin: 8px 0 0; padding-left: 18px; }
     .nw { white-space: nowrap; }
 
     /* Avance: telemetría compacta (porcentaje mono + microseñal de 40 px). */
@@ -274,6 +278,16 @@ import { puedeDistribuir } from './distribucion-docentes.util';
           <sipra-estado-vacio titulo="Sin resultados" texto="No hay registros que coincidan con el filtro." />
         }
       } @else {
+        @if (interno) {
+          <details class="criterios">
+            <summary>¿Cómo se calcula la señal?</summary>
+            <ul>
+              <li><b>En riesgo:</b> tercer reenvío del mismo documento; obligación vencida o a punto de vencer; práctica activa que pasó su fecha de fin sin ningún documento.</li>
+              <li><b>Requiere atención:</b> días sin actividad; segundo reenvío; documentos devueltos o en revisión, o ningún documento, con el inicio a 15 días o menos.</li>
+              <li><b>Al día:</b> ningún motivo anterior. Una práctica recién inscrita sin documentos (0/0) está al día hasta que se acerca su inicio. Las prácticas terminadas no llevan señal de alerta.</li>
+            </ul>
+          </details>
+        }
         <table class="lista">
           <thead>
             <tr>
@@ -293,7 +307,6 @@ import { puedeDistribuir } from './distribucion-docentes.util';
                 <td class="c-estudiante">
                   <div class="nombre"><a [routerLink]="['/practicas', p.id]">{{ p.estudianteNombre }}</a></div>
                   <div class="meta">{{ p.programaId }} · {{ p.ciclo | etiqueta }}{{ p.regional ? ' · ' + p.regional : '' }}@if (p.numeroFur) { · <span class="cod">FUR {{ p.numeroFur }}</span> }</div>
-                  @if (interno && p.disparadoresSenal.length > 0) { <div class="disparo">{{ p.disparadoresSenal.join(' · ') }}</div> }
                 </td>
                 <td class="c-practica">
                   <div>{{ p.modalidad | etiqueta }}</div>
@@ -316,7 +329,16 @@ import { puedeDistribuir } from './distribucion-docentes.util';
                     </div>
                   } @else { — }
                 </td>
-                @if (interno) { <td class="c-senal"><sipra-senal-estado [valor]="p.senal" /></td> }
+                @if (interno) {
+                  <td class="c-senal">
+                    <sipra-senal-estado [valor]="p.senal" />
+                    @if (p.disparadoresSenal.length > 0) {
+                      <ul class="motivos" [attr.data-tono]="p.senal" aria-label="Motivo de la señal">
+                        @for (m of p.disparadoresSenal; track m) { <li>{{ m }}</li> }
+                      </ul>
+                    }
+                  </td>
+                }
                 <td class="ir"><a [routerLink]="['/practicas', p.id]" tabindex="-1" aria-hidden="true">→</a></td>
               </tr>
             }

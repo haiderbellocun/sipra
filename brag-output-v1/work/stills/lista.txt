@@ -1,0 +1,12 @@
+lista.txt
+s_10.45.png
+s_10.8.png
+s_13.9.png
+s_15.15.png
+s_17.6.png
+s_18.3.png
+s_18.9.png
+s_22.6.png
+s_4.05.png
+s_6.2.png
+s_7.8.png
