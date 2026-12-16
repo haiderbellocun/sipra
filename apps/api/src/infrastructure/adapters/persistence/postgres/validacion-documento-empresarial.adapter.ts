@@ -31,6 +31,7 @@ import { DocumentoOrm } from '../../../persistence/postgres/entities/todas.orm-e
 import {
   EvidenciaValidacionDocEmpresarialOrm, ValidacionDocumentoEmpresarialOrm,
 } from '../../../persistence/postgres/entities/validacion-documento-empresarial.orm-entity';
+import { sqlSinCapacitacionAjena } from './capacitacion-sql';
 
 export const ValidacionDocumentoEmpresarialMapper = {
   aDominio(orm: ValidacionDocumentoEmpresarialOrm): ValidacionDocumentoEmpresarial {
@@ -222,11 +223,12 @@ export class ValidacionDocumentoEmpresarialRepositoryAdapter implements Validaci
           AND d.version = (SELECT max(d2.version) FROM documentos d2 WHERE d2.practica_id = d.practica_id AND d2.tipo = d.tipo)
           AND v.estado = ANY($1::text[])
           AND ($2::text[] IS NULL OR p.escuela_id = ANY($2::text[]))
+          AND ${sqlSinCapacitacionAjena('p', '$3')}
           -- Decidido por el motor automático (§7.36) y sin decisión humana: ya no espera revisión.
           AND NOT (d.estado IN ('auto_aprobado','auto_devuelto') AND v.estado NOT IN ('aprobado_manual','devuelto','rechazado'))
         ORDER BY v.recibida_en ASC NULLS LAST, v.creada_en ASC
         LIMIT ${TOPE_LISTADO_MESA_RUT}`,
-      [[...filtro.estados], filtro.escuelas ? [...filtro.escuelas] : null],
+      [[...filtro.estados], filtro.escuelas ? [...filtro.escuelas] : null, filtro.docenteCapacitacion ?? null],
     );
     return filas.map((f) => ({
       validacionId: f.validacion_id as string, documentoId: f.documento_id as string, practicaId: f.practica_id as string,

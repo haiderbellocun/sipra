@@ -36,6 +36,19 @@ export interface FiltroPracticas {
   conTutor?: boolean;
   movimientoDesde?: Date;
   movimientoHasta?: Date;
+  /**
+   * Capacitación docente (§12.3): `solo` = solo escenarios sintéticos vigentes; `excluir` = sin ninguno; `retiradas` =
+   * las generaciones retiradas al restablecer (que, sin este filtro, NUNCA aparecen en el listado).
+   */
+  capacitacion?: 'solo' | 'excluir' | 'retiradas';
+  /** Solo administración: grupo del docente responsable y escenario (revelan el ejercicio). */
+  capacitacionDocenteId?: string;
+  /**
+   * Alcance del DOCENTE sobre la capacitación: excluye los escenarios sintéticos de otros docentes (dueño de grupo o
+   * tutor distintos), aunque compartan escuela. Lo fija el caso de uso; no viene del cliente.
+   */
+  capacitacionPropiaDe?: string;
+  capacitacionEscenario?: string;
   limite?: number;
   desplazamiento?: number;
 }
@@ -129,6 +142,8 @@ export interface FiltroGastoIa {
   hasta?: Date;
   /** Alcance por escuelas (coordinación de escuela); ausente = institucional. */
   escuelaIds?: readonly string[];
+  /** Docente que consulta: fuera los escenarios de capacitación de otros docentes (DT §12.3). */
+  docenteCapacitacion?: string;
 }
 
 export interface CostosIaRepositoryPort {

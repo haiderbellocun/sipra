@@ -48,6 +48,11 @@ export interface ConfiguracionEvaluacionS3 {
   renovarArriendoMs?: number;
   /** Destino de las métricas de rendimiento (P1): una línea por lote, sin texto ni PII. Sin él no se registra nada. */
   alMedir?: (linea: string) => void;
+  /**
+   * Destino de los avisos operativos de la consulta (API). SOLO códigos y conteos: nunca cédulas, nombres, claves ni
+   * contenido cifrado. Hoy: `pii_descifrado_fallido` (la clave configurada no descifra la identidad guardada).
+   */
+  alAvisar?: (linea: string) => void;
   /** Además, una línea por documento (UUID interno, códigos, tiempos y cantidades). */
   metricasDetalle?: boolean;
   /**
@@ -72,7 +77,7 @@ export const CONFIRMACION_EVALUACION_COMPLETA = 'EVALUAR TODO';
 export const ETAPAS_VISIBLES = 5;
 
 export class SolicitudEvaluacionInvalida extends Error {
-  constructor(readonly codigo: 'deshabilitada' | 'alcance_invalido' | 'confirmacion_requerida' | 'ya_en_curso' | 'no_encontrada' | 'transicion_invalida' | 'sin_clave_pii', mensaje: string) {
+  constructor(readonly codigo: 'deshabilitada' | 'alcance_invalido' | 'confirmacion_requerida' | 'ya_en_curso' | 'no_encontrada' | 'transicion_invalida' | 'sin_clave_pii' | 'pii_no_descifrable', mensaje: string) {
     super(mensaje);
     this.name = 'SolicitudEvaluacionInvalida';
   }
@@ -196,26 +201,39 @@ export class EvaluacionS3UseCase {
       vinculo: filtro.vinculo, identidad: filtro.identidad, identificador: filtro.identificador?.toLowerCase(), cedulaHmac: doc ? this.cifrador!.hmacIdentificacion(doc) : undefined,
       conErrores: filtro.conErrores, pagina, tamano,
     });
-    return { ...r, filas: r.filas.map(({ cedulaCifrada, studentKey, ...f }) => ({ ...f, estudiante: seudonimo(studentKey), cedula: this.cedulaEnmascarada(cedulaCifrada) })) };
+    const fallos = { n: 0 };
+    const filas = r.filas.map(({ cedulaCifrada, studentKey, ...f }) => ({ ...f, estudiante: seudonimo(studentKey), cedula: this.cedulaEnmascarada(cedulaCifrada, fallos) }));
+    this.avisarDescifrado('listado', fallos.n, filas.length);
+    return { ...r, filas };
   }
 
   async carpeta(id: string) {
     const c = await this.repo.detalleCarpeta(id);
     if (!c) return null;
     const { cedulaCifrada, nombreCifrado, studentKey, ...resto } = c;
-    return { ...resto, estudiante: seudonimo(studentKey), cedula: this.cedulaEnmascarada(cedulaCifrada), tieneNombre: nombreCifrado !== null };
+    const fallos = { n: 0 };
+    const cedula = this.cedulaEnmascarada(cedulaCifrada, fallos);
+    this.avisarDescifrado('detalle', fallos.n, 1);
+    return { ...resto, estudiante: seudonimo(studentKey), cedula, tieneNombre: nombreCifrado !== null };
   }
 
   /** Cédula y nombre EN CLARO para administración (la llamada se audita en el controlador). Nunca a logs. */
   async revelarIdentidad(id: string): Promise<{ cedula: string | null; nombre: string | null; estado: EstadoIdentidad } | null> {
     const c = await this.repo.detalleCarpeta(id);
     if (!c) return null;
-    if (!this.cifrador) throw new SolicitudEvaluacionInvalida('sin_clave_pii', 'Sin CONTINGENCIA_S3_CLAVE_PII no se puede descifrar');
-    return {
-      estado: c.identidadEstado,
-      cedula: c.cedulaCifrada ? this.cifrador.descifrar<string>(c.cedulaCifrada) : null,
-      nombre: c.nombreCifrado ? this.cifrador.descifrar<string>(c.nombreCifrado) : null,
-    };
+    const cifrador = this.cifrador;
+    if (!cifrador) throw new SolicitudEvaluacionInvalida('sin_clave_pii', 'Sin CONTINGENCIA_S3_CLAVE_PII no se puede descifrar');
+    try {
+      return {
+        estado: c.identidadEstado,
+        cedula: c.cedulaCifrada ? cifrador.descifrar<string>(c.cedulaCifrada) : null,
+        nombre: c.nombreCifrado ? cifrador.descifrar<string>(c.nombreCifrado) : null,
+      };
+    } catch {
+      // Clave distinta de la que cifró (o dato alterado). Aviso con código; jamás el error crudo, que no debe llegar a logs.
+      this.avisarDescifrado('consulta_individual', 1, 1);
+      throw new SolicitudEvaluacionInvalida('pii_no_descifrable', 'La identidad guardada no se puede descifrar con la clave configurada en este servicio');
+    }
   }
 
   async objetos(id: string, pagina = 1, tamano = 50) {
@@ -229,9 +247,20 @@ export class EvaluacionS3UseCase {
     return this.repo.reglasDeObjeto(objetoId);
   }
 
-  private cedulaEnmascarada(cifrada: Buffer | null): string | null {
+  /** Cédula enmascarada; `null` sin dato o sin clave. Un fallo de descifrado se CUENTA (no se traga en silencio). */
+  private cedulaEnmascarada(cifrada: Buffer | null, fallos: { n: number }): string | null {
     if (!cifrada || !this.cifrador) return null;
-    try { return enmascararIdentificacion(this.cifrador.descifrar<string>(cifrada)); } catch { return null; }
+    try {
+      return enmascararIdentificacion(this.cifrador.descifrar<string>(cifrada));
+    } catch {
+      fallos.n += 1;
+      return null;
+    }
+  }
+
+  /** Un aviso por consulta con fallos: solo contexto y conteos (nunca valores, claves ni bytes cifrados). */
+  private avisarDescifrado(contexto: 'listado' | 'detalle' | 'consulta_individual', fallidos: number, total: number): void {
+    if (fallidos > 0) this.config.alAvisar?.(`pii_descifrado_fallido contexto=${contexto} fallidos=${fallidos} total=${total}`);
   }
 
   // ── Trabajo (trabajador) ─────────────────────────────────────────────

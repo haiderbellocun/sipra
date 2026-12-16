@@ -62,7 +62,7 @@ import {
 const HOSTS_LOCALES = ['127.0.0.1', 'localhost', '::1', '[::1]'];
 const CODIGO_GUARDA = 2;
 
-function abortar(mensaje: string): never {
+export function abortar(mensaje: string): never {
   console.error(`✖ ${mensaje}`);
   process.exit(CODIGO_GUARDA);
 }
@@ -79,7 +79,7 @@ function argumentos(): { comando: Comando; base: string } {
   return { comando: comando as Comando, base };
 }
 
-function validarConexion(): void {
+export function validarConexion(): void {
   const url = process.env.DB_URL?.trim();
   const socket = process.env.DB_SOCKET_PATH?.trim();
   if (socket) return;
@@ -89,40 +89,46 @@ function validarConexion(): void {
   }
 }
 
-async function confirmarBase(m: EntityManager, base: string): Promise<void> {
+export async function confirmarBase(m: EntityManager, base: string): Promise<void> {
   const [{ actual }]: { actual: string }[] = await m.query('SELECT current_database() AS actual');
   if (actual !== base) abortar(`La conexión apunta a «${actual}», no a «${base}».`);
   validarNombreBase(actual);
   const [{ n }] = await m.query(
     `SELECT count(*)::int AS n FROM information_schema.tables
-     WHERE table_name IN ('usuarios','practicas','documentos','validaciones_eps','validaciones_acta_iniciacion','periodos_academicos')`,
+     WHERE table_schema = current_schema()
+       AND table_name IN ('usuarios','practicas','documentos','validaciones_eps','validaciones_acta_iniciacion','periodos_academicos')`,
   );
   if (n !== 6) abortar('La base no tiene el esquema de SIPRA migrado.');
 }
 
-function almacenamiento(): AlmacenamientoPort {
+export function almacenamiento(): AlmacenamientoPort {
   const config = new ConfigService();
   return config.get<string>('STORAGE_DRIVER') === 'gcs' ? new AlmacenamientoGcsAdapter(config) : new AlmacenamientoLocalAdapter(config);
 }
 
 /** pdf.js en su hilo (el mismo lector de la aplicación) para rasterizar las versiones «escaneadas». */
 let trabajadorPdf: PdfTrabajador | null = null;
-function lectorPdf(): PdfTrabajador {
+export function lectorPdf(): PdfTrabajador {
   trabajadorPdf ??= new PdfTrabajador();
   return trabajadorPdf;
 }
-const renderizar = async (pdf: Buffer): Promise<Buffer> => (await lectorPdf().renderizar(pdf, 1, LIMITES_LECTURA_EPS)).imagen;
+export const renderizar = async (pdf: Buffer): Promise<Buffer> => (await lectorPdf().renderizar(pdf, 1, LIMITES_LECTURA_EPS)).imagen;
+/** Cierra el hilo de pdf.js (si se abrió). */
+export async function terminarLectorPdf(): Promise<void> {
+  await trabajadorPdf?.terminar();
+  trabajadorPdf = null;
+}
 
 // ── crear ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-interface Contexto {
+export interface Contexto {
   tutores: TutorDisponible[];
   decisorId: string;
   empresa: { id: string | null; razonSocial: string; nit: string };
   periodos: Map<string, ReturnType<typeof PeriodoMapper.aDominio>>;
 }
 
-async function cargarContexto(m: EntityManager): Promise<Contexto> {
+export async function cargarContexto(m: EntityManager): Promise<Contexto> {
   const codigos = [...new Set(ESCENARIOS.map((e) => e.periodo))];
   const periodos = new Map((await m.getRepository(PeriodoOrm).find()).filter((p) => codigos.includes(p.codigo)).map((p) => [p.codigo, PeriodoMapper.aDominio(p)]));
   const faltan = codigos.filter((c) => !periodos.has(c));
@@ -180,11 +186,11 @@ async function guardarArchivos(plan: PlanEscenario, almacen: AlmacenamientoPort)
 }
 
 /** INSERT estricto (nunca un upsert): si la fila ya existiera, la transacción del escenario falla y no se escribe nada. */
-function insertar<T extends ObjectLiteral>(m: EntityManager, clase: EntityTarget<T>, filas: T | T[]): Promise<unknown> {
+export function insertar<T extends ObjectLiteral>(m: EntityManager, clase: EntityTarget<T>, filas: T | T[]): Promise<unknown> {
   return m.createQueryBuilder().insert().into(clase).values(filas).execute();
 }
 
-async function insertarPlan(m: EntityManager, plan: PlanEscenario): Promise<void> {
+export async function insertarPlan(m: EntityManager, plan: PlanEscenario): Promise<void> {
   const yaEstudiante: unknown[] = await m.query('SELECT 1 FROM usuarios WHERE id = $1', [plan.estudiante.id]);
   if (yaEstudiante.length === 0) await insertar(m, UsuarioOrm, UsuarioMapper.aOrm(plan.estudiante));
   await insertar(m, PracticaOrm, PracticaMapper.aOrm(plan.practica));

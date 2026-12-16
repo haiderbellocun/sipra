@@ -105,6 +105,11 @@ export enum AccionAuditada {
   DECISION_CAMARA = 'decision_camara',
   CAMARA_RECALCULADA = 'camara_recalculada',
   CAMARA_DATOS_CAMBIARON_TRAS_DECISION = 'camara_datos_cambiaron_tras_decision',
+  /**
+   * Capacitación docente (DT §12.3): administración restableció el grupo sintético de un docente. Metadatos: grupo,
+   * generación retirada y nueva, y conteos; nunca nombres, correos ni documentos.
+   */
+  CAPACITACION_GRUPO_RESTABLECIDO = 'capacitacion_grupo_restablecido',
 }
 
 export interface RegistroAuditoria {

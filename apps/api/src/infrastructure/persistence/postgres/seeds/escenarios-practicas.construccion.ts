@@ -23,8 +23,8 @@ import { ObligacionesDomainService } from '../../../../domain/services/obligacio
 import { RequisitosDomainService } from '../../../../domain/services/requisitos.domain-service';
 import { recalcularComparacion } from '../../../../domain/services/validacion-acta.domain-service';
 import {
-  DefinicionEscenario, estudianteDeEscenario, FUNCIONES_POR_PROGRAMA, idEscenario, jefeDeEscenario, PROGRAMAS_ESCENARIOS,
-  SituacionActa, SituacionEps,
+  DefinicionEscenario, estudianteDeEscenario, EstudianteEscenario, FUNCIONES_POR_PROGRAMA, idEscenario, jefeDeEscenario,
+  PROGRAMAS_ESCENARIOS, SituacionActa, SituacionEps, TIPO_ID,
 } from './escenarios-practicas.datos';
 import { EMISORES_EPS } from './documentos-sinteticos';
 import {
@@ -48,7 +48,19 @@ export interface ContextoEscenario {
   /** Funcionario (coordinación o administración) que figura en las decisiones humanas sintéticas. */
   decisorId: string;
   empresa: { id: string | null; razonSocial: string; nit: string };
+  /**
+   * Espacio de IDs y estudiante del escenario. Ausente = los escenarios base (E01–E20, `…-4000-8e5c-…`); la capacitación
+   * docente pasa el de su grupo y generación (`capacitacion-docente.datos.ts`).
+   */
+  espacio?: EspacioEscenario;
 }
+
+export interface EspacioEscenario {
+  id: (tipo: keyof typeof TIPO_ID, escenario: number, detalle?: number) => string;
+  estudiante: EstudianteEscenario;
+}
+
+const idDe = (ctx: ContextoEscenario): EspacioEscenario['id'] => ctx.espacio?.id ?? idEscenario;
 
 export interface PlanEscenario {
   definicion: DefinicionEscenario;
@@ -96,7 +108,8 @@ function rutaHasta(estado: EstadoPractica): EstadoPractica[] {
 
 export function construirEscenario(def: DefinicionEscenario, ctx: ContextoEscenario): PlanEscenario {
   const { ahora, periodo } = ctx;
-  const est = estudianteDeEscenario(def.numero);
+  const est = ctx.espacio?.estudiante ?? estudianteDeEscenario(def.numero);
+  const id = idDe(ctx);
   const programa = PROGRAMAS_ESCENARIOS[def.programa];
   const definicion = definicionModalidad(def.modalidad);
   const inicio = dia(def.inicio);
@@ -116,7 +129,7 @@ export function construirEscenario(def: DefinicionEscenario, ctx: ContextoEscena
 
   const conEmpresa = !definicion.articulada;
   const practica = Practica.desde({
-    id: idEscenario('practica', def.numero), numeroFur: null, estudianteId: est.id,
+    id: id('practica', def.numero), numeroFur: null, estudianteId: est.id,
     programaId: programa.programaId, escuelaId: programa.escuelaId, regional: programa.regional, asignatura: programa.asignatura,
     ciclo: programa.ciclo, periodoAcademico: def.periodo, modalidad: def.modalidad, estado: EstadoPractica.INSCRITA,
     tutorId: def.conTutor ? ctx.tutorId : null,
@@ -156,7 +169,7 @@ export function construirEscenario(def: DefinicionEscenario, ctx: ContextoEscena
   const bitacora: DatosEntradaBitacora[] = [];
   if (def.evaluaRespondido) {
     bitacora.push(EntradaBitacora.nueva({
-      id: idEscenario('bitacora', def.numero, 1), practicaId: practica.id, tipo: TipoEntradaBitacora.EVALUA_TU_PROCESO,
+      id: id('bitacora', def.numero, 1), practicaId: practica.id, tipo: TipoEntradaBitacora.EVALUA_TU_PROCESO,
       autor: 'estudiante', autorId: est.id, mensaje: 'Evaluación del docente y del proceso de práctica respondida.',
       detalle: { respuestas: PREGUNTAS_EVALUA_TU_PROCESO.map((pregunta) => ({ pregunta, valor: 4 })), comentario: null },
       venceEl: null, creadaEn: antes(ahora, 3),
@@ -166,7 +179,7 @@ export function construirEscenario(def: DefinicionEscenario, ctx: ContextoEscena
     practica.calificar(def.nota, ahora);
     const aprobada = def.nota >= NOTA_MINIMA_APROBACION;
     bitacora.push(EntradaBitacora.nueva({
-      id: idEscenario('bitacora', def.numero, 2), practicaId: practica.id, tipo: TipoEntradaBitacora.CALIFICACION_DOCENTE,
+      id: id('bitacora', def.numero, 2), practicaId: practica.id, tipo: TipoEntradaBitacora.CALIFICACION_DOCENTE,
       autor: 'docente', autorId: ctx.tutorId, mensaje: `Calificación final del proceso: ${def.nota.toFixed(1).replace('.', ',')}.`,
       detalle: { nota: def.nota, aprobada }, venceEl: null, creadaEn: antes(ahora, 2),
     }).instantanea());
@@ -187,7 +200,7 @@ export function construirEscenario(def: DefinicionEscenario, ctx: ContextoEscena
     if (destino !== def.estadoFinal) throw new Error(`${def.codigo}: el cierre llevó a ${destino}, no a ${def.estadoFinal}`);
     const nota = (def.nota as number).toFixed(1).replace('.', ',');
     bitacora.push(EntradaBitacora.nueva({
-      id: idEscenario('bitacora', def.numero, 3), practicaId: practica.id, tipo: TipoEntradaBitacora.SISTEMA, autor: 'sistema', autorId: null,
+      id: id('bitacora', def.numero, 3), practicaId: practica.id, tipo: TipoEntradaBitacora.SISTEMA, autor: 'sistema', autorId: null,
       mensaje: destino === EstadoPractica.CERTIFICADA
         ? `Proceso cerrado. Calificación final ${nota}: aprobado.`
         : `Proceso cerrado con calificación ${nota}, inferior a 3,0: reprueba.`,
@@ -205,7 +218,7 @@ export function construirEscenario(def: DefinicionEscenario, ctx: ContextoEscena
 
   return {
     definicion: def, estudiante, practica: datosPractica, documentos, validacionesEps, validacionesActa,
-    obligaciones: construirObligaciones(def, practica, ahora), bitacora, avance, cierre,
+    obligaciones: construirObligaciones(def, practica, ahora, id), bitacora, avance, cierre,
     estadoOperativo: ESTADO_OPERATIVO[datosPractica.estado],
   };
 }
@@ -238,7 +251,7 @@ function construirDocumentos(def: DefinicionEscenario, ctx: ContextoEscenario, p
     const cargado = antes(ctx.ahora, p.dias);
     const indice = exigidos.indexOf(p.tipo) + 1;
     const documento = Documento.desde({
-      id: idEscenario('documento', def.numero, indice * 100 + p.version), practicaId, tipo: p.tipo, version: p.version,
+      id: idDe(ctx)('documento', def.numero, indice * 100 + p.version), practicaId, tipo: p.tipo, version: p.version,
       estado: EstadoDocumento.RECIBIDO, nombreOriginal: nombreArchivoEscenario(def, p.tipo, p.version, cargado), mimeReal: 'application/pdf',
       tamanoBytes: 0, hashSha256: HUELLA_PENDIENTE, hashPerceptual: null, rutaAlmacenamiento: '', calidadCaptura: null,
       banderas: [], puntaje: null, banda: null, extraccion: null, decididoPor: null, justificacionDecision: null,
@@ -266,7 +279,7 @@ function validacionEps(
 ): DatosValidacionEps {
   const situacion: SituacionEps = aprobada ? 'valido' : situacionEscenario;
   const v = ValidacionEps.pendiente({
-    id: idEscenario('validacionEps', def.numero, doc.version), documentoId: doc.id, practicaId: doc.practicaId,
+    id: idDe(ctx)('validacionEps', def.numero, doc.version), documentoId: doc.id, practicaId: doc.practicaId,
     estudianteId: est.id, ahora: doc.cargadoEn, recibidaEn: doc.cargadoEn,
   });
   // Lo «leído» es exactamente lo que muestra el PDF sintético de esta versión (mismas funciones de escenarios-practicas.documentos).
@@ -344,7 +357,7 @@ function validacionActa(
   if (!calculo) throw new Error(`${def.codigo}: la comparación del acta no se pudo calcular`);
 
   const v = ValidacionActa.pendiente({
-    id: idEscenario('validacionActa', def.numero, doc.version), documentoId: doc.id, practicaId: doc.practicaId,
+    id: idDe(ctx)('validacionActa', def.numero, doc.version), documentoId: doc.id, practicaId: doc.practicaId,
     estudianteId: est.id, recibidaEn: doc.cargadoEn, ahora: doc.cargadoEn,
   });
   v.iniciarProcesamiento(doc.cargadoEn);
@@ -359,7 +372,7 @@ function validacionActa(
 
 // ── Obligaciones ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function construirObligaciones(def: DefinicionEscenario, practica: Practica, ahora: Date): DatosObligacion[] {
+function construirObligaciones(def: DefinicionEscenario, practica: Practica, ahora: Date, id: EspacioEscenario['id']): DatosObligacion[] {
   const d = practica.instantanea();
   const enCursoOCerrada = [EstadoPractica.ACTIVA, EstadoPractica.FINALIZADA, EstadoPractica.CERTIFICADA, EstadoPractica.REPROBADA]
     .includes(d.estado);
@@ -371,7 +384,7 @@ function construirObligaciones(def: DefinicionEscenario, practica: Practica, aho
       || (p.tipo === TipoObligacion.REPORTE_PLAZA_PRACTICA && enCursoOCerrada)
       || (p.tipo === TipoObligacion.CERTIFICACION_PRACTICA && d.estado === EstadoPractica.CERTIFICADA);
     return {
-      id: idEscenario('obligacion', def.numero, i + 1), practicaId: d.id, tipo: p.tipo,
+      id: id('obligacion', def.numero, i + 1), practicaId: d.id, tipo: p.tipo,
       estado: cumplida ? EstadoObligacion.CUMPLIDA : EstadoObligacion.PENDIENTE,
       fechaLimite: p.fechaLimite, cumplidaEn: cumplida ? ahora : null, evidenciaDocumentoId: null, observacion: null,
       creadaEn: ahora, actualizadaEn: ahora,

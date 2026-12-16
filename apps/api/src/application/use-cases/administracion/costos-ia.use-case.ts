@@ -20,6 +20,7 @@ import { TipoDocumento } from '../../../domain/entities/documento.entity';
 import { Rol, escuelasDeCoordinacion } from '../../../domain/value-objects/rol.vo';
 import { Actor } from '../practicas/gestionar-practica.use-case';
 import { ParametrosUseCase } from './parametros.use-case';
+import { docenteCapacitacion } from '../practicas/capacitacion-alcance';
 
 export { inicioDelDiaEnColombia };
 
@@ -130,7 +131,8 @@ export class CostosIaUseCase {
    */
   async resumen(filtro: FiltroGastoIa, actor?: Actor): Promise<ResumenGastoIa> {
     const escuelaIds = this.alcance(actor);
-    const conAlcance: FiltroGastoIa = { ...filtro, ...(escuelaIds ? { escuelaIds } : {}) };
+    const docente = actor ? docenteCapacitacion(actor) : null;
+    const conAlcance: FiltroGastoIa = { ...filtro, ...(escuelaIds ? { escuelaIds } : {}), ...(docente ? { docenteCapacitacion: docente } : {}) };
     const [filas, periodos, topeDiarioUsd, gastoHoy] = await Promise.all([
       this.repositorio.gastoAgrupado(conAlcance),
       this.repositorio.periodosConGasto(escuelaIds),

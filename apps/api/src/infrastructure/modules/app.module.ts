@@ -8,13 +8,15 @@ import { CifradorPiiS3 } from '../contingencia-s3/cifrador-pii-s3';
 import { EvaluadorContenidoS3 } from '../contingencia-s3/evaluador-contenido-s3';
 import { ContingenciaS3Controller, TRABAJADOR_EVALUACION_S3 } from '../controllers/contingencia-s3.controller';
 import { LectorContingenciaS3Adapter, configuracionContingenciaS3 } from '../adapters/contingencia-s3/lector-contingencia-s3.adapter';
-import { Module, OnModuleInit } from '@nestjs/common';
+import { Logger, Module, OnModuleInit } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
 import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { LoggerModule } from 'nestjs-pino';
+import { CAPACITACION_LECTURA } from '../../domain/ports/out/capacitacion.port';
+import { CapacitacionLecturaAdapter } from '../adapters/persistence/postgres/capacitacion-lectura.adapter';
 
 import { IngresarAbiertoUseCase } from '../../application/use-cases/auth/ingresar-abierto.use-case';
 import {
@@ -277,6 +279,7 @@ import { TareasProgramadasService } from './tareas-programadas.service';
     UsuarioRepositoryAdapter,
     { provide: USUARIO_REPOSITORY, useExisting: UsuarioRepositoryAdapter },
     { provide: PRACTICA_REPOSITORY, useClass: PracticaRepositoryAdapter },
+    { provide: CAPACITACION_LECTURA, useClass: CapacitacionLecturaAdapter },
     { provide: DOCUMENTO_REPOSITORY, useClass: DocumentoRepositoryAdapter },
     { provide: EMPRESA_REPOSITORY, useClass: EmpresaRepositoryAdapter },
     { provide: OBLIGACION_REPOSITORY, useClass: ObligacionRepositoryAdapter },
@@ -342,8 +345,11 @@ import { TareasProgramadasService } from './tareas-programadas.service';
       provide: EvaluacionS3UseCase,
       inject: [LECTOR_CONTINGENCIA_S3, EVALUACION_S3_REPOSITORIO, ConfigService, LectorDocumentoLocalAdapter],
       useFactory: (lector: LectorContingenciaS3Port, repo: EvaluacionS3RepositorioPort, config: ConfigService, local: LectorDocumentoLocalAdapter) => {
-        const c = configuracionEvaluacionS3((k) => config.get(k));
+        const registro = new Logger('EvaluacionS3');
+        const c = { ...configuracionEvaluacionS3((k) => config.get(k)), alAvisar: (linea: string) => registro.warn(linea) };
         const clave = config.get<string>('CONTINGENCIA_S3_CLAVE_PII');
+        // Sin la clave, la consulta muestra «—» en las cédulas: se avisa al arrancar (solo el nombre de la variable).
+        if (!clave?.trim()) registro.warn('cedulas_no_disponibles: CONTINGENCIA_S3_CLAVE_PII no está configurada en este servicio');
         const evaluador = c.habilitada && c.trabajadorEnProceso ? new EvaluadorContenidoS3(local, {
           maxPaginasTexto: 10, maxPaginasOcr: Number(config.get('CONTINGENCIA_S3_OCR_MAX_PAGINAS') ?? 2), ocrConcurrentes: Number(config.get('CONTINGENCIA_S3_OCR_CONCURRENCIA') ?? 2),
         }) : null;

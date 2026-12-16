@@ -5,6 +5,7 @@ import {
   CatalogoRepositoryPort, CostosIaRepositoryPort, EscuelaCatalogo, EstadoCatalogo, FilaGastoIa, FilaReportePlaza,
   FilaReporteVacante, FiltroGastoIa, ReporteRepositoryPort,
 } from '../../../../domain/ports/out/repositorios.port';
+import { sqlSinCapacitacionAjena } from './capacitacion-sql';
 
 @Injectable()
 export class CatalogoRepositoryAdapter implements CatalogoRepositoryPort {
@@ -175,9 +176,11 @@ export class CostosIaRepositoryAdapter implements CostosIaRepositoryPort {
           AND ($2::timestamptz IS NULL OR COALESCE((d.extraccion->>'leidoEn')::timestamptz, d.cargado_en) >= $2)
           AND ($3::timestamptz IS NULL OR COALESCE((d.extraccion->>'leidoEn')::timestamptz, d.cargado_en) < $3)
           AND ($4::text[] IS NULL OR p.escuela_id = ANY($4::text[]))
+          AND ${sqlSinCapacitacionAjena('p', '$5')}
         GROUP BY 1, 2, 3, 4, 5, 6, 7
         ORDER BY costo_usd DESC, estudiante_nombre ASC, tipo ASC`,
-      [filtro.periodoAcademico ?? null, filtro.desde ?? null, filtro.hasta ?? null, filtro.escuelaIds ? [...filtro.escuelaIds] : null],
+      [filtro.periodoAcademico ?? null, filtro.desde ?? null, filtro.hasta ?? null, filtro.escuelaIds ? [...filtro.escuelaIds] : null,
+        filtro.docenteCapacitacion ?? null],
     );
     return filas.map((f) => ({
       periodoAcademico: f.periodo_academico,

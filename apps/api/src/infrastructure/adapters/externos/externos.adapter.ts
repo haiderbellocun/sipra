@@ -1,6 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { MATRICULAS_ESCENARIOS } from '../../persistence/postgres/seeds/escenarios-practicas.datos';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { MATRICULAS_ESCENARIOS, PROGRAMAS_ESCENARIOS } from '../../persistence/postgres/seeds/escenarios-practicas.datos';
+import { RANGO_DOCUMENTOS_CAPACITACION } from '../../persistence/postgres/seeds/capacitacion-docente.datos';
 import {
   MatriculaSinu, MensajeNotificacion, NotificacionPort, ResultadoEnvio, ResultadoRues,
   AsignacionDocenteSinu, RuesPort, SinuPort,
@@ -73,6 +76,9 @@ export class RuesNoDisponibleAdapter implements RuesPort {
  */
 @Injectable()
 export class SinuSimuladoAdapter implements SinuPort {
+  /** Base de datos para las matrículas de capacitación docente (opcional: sin ella, solo las fijas). */
+  constructor(@Optional() @InjectDataSource() private readonly ds?: DataSource) {}
+
   private readonly matriculas: MatriculaSinu[] = [
     {
       documentoEstudiante: '1032456786',
@@ -124,7 +130,33 @@ export class SinuSimuladoAdapter implements SinuPort {
   async buscarPorDocumento(documento: string): Promise<MatriculaSinu | null> {
     return this.matriculas.find((m) => m.documentoEstudiante === documento)
       ?? MATRICULAS_ESCENARIOS.find((m) => m.documentoEstudiante === documento)
-      ?? null;
+      ?? await this.matriculaCapacitacion(documento);
+  }
+
+  /**
+   * Capacitación docente (§12.3): la matrícula SINTÉTICA de un estudiante de un grupo se deriva de su práctica vigente
+   * registrada en `capacitacion_practicas` (programa adaptado al alcance del docente). Solo el rango sintético del grupo;
+   * nunca otro documento.
+   */
+  private async matriculaCapacitacion(documento: string): Promise<MatriculaSinu | null> {
+    if (!this.ds || !RANGO_DOCUMENTOS_CAPACITACION.test(documento)) return null;
+    const [f]: { nombre: string; correo: string; programa_id: string; escuela_id: string; ciclo: string; periodo_academico: string }[] = await this.ds.query(
+      `SELECT u.nombre, u.correo, p.programa_id, p.escuela_id, p.ciclo, p.periodo_academico
+         FROM usuarios u
+         JOIN practicas p ON p.estudiante_id = u.id
+         JOIN capacitacion_practicas c ON c.practica_id = p.id AND c.grupo IS NOT NULL AND c.vigente
+        WHERE u.documento = $1 AND u.activo
+        LIMIT 1`,
+      [documento],
+    );
+    const programa = f ? Object.values(PROGRAMAS_ESCENARIOS).find((x) => x.programaId === f.programa_id) : undefined;
+    if (!f || !programa) return null;
+    return {
+      documentoEstudiante: documento, tipoDocumento: 'CC', nombreEstudiante: f.nombre, correoInstitucional: f.correo,
+      programaId: programa.programaId, programaNombre: programa.programaNombre, escuelaId: programa.escuelaId, ciclo: programa.ciclo,
+      periodoAcademico: f.periodo_academico, asignaturaPractica: programa.asignatura, codigoAsignatura: programa.codigoAsignatura,
+      regional: programa.regional, telefono: null, semestre: programa.semestre, pensum: programa.pensum,
+    };
   }
 
   /**

@@ -23,6 +23,8 @@ export interface FiltroAnalitica {
   sector?: string;
   /** Municipio DIVIPOLA de la empresa (`empresas.divipola_municipio`), `__sin_dato__` o `__internacional__` (solo dev sintético). */
   ciudad?: string;
+  /** Docente que consulta: fuera los escenarios de capacitación de otros docentes (DT §12.3). */
+  docenteCapacitacion?: string;
 }
 
 /** Periodo presente en las prácticas, con su fecha de inicio en `periodos_academicos` (null si el código no está allí). */

@@ -36,6 +36,7 @@ import { EvaluacionDocumentalS31756000031000 } from './1756000031000-EvaluacionD
 import { EvaluacionS3LecturaOle1756000032000 } from './1756000032000-EvaluacionS3LecturaOle';
 import { EvaluacionS3Validacion1756000033000 } from './1756000033000-EvaluacionS3Validacion';
 import { EvaluacionS3RescateIa1756000034000 } from './1756000034000-EvaluacionS3RescateIa';
+import { CapacitacionDocente1756000035000 } from './1756000035000-CapacitacionDocente';
 
 /**
  * Migraciones declaradas una a una, en orden, igual que las entidades.
@@ -81,4 +82,5 @@ export const MIGRACIONES: (new () => MigrationInterface)[] = [
   EvaluacionS3LecturaOle1756000032000,
   EvaluacionS3Validacion1756000033000,
   EvaluacionS3RescateIa1756000034000,
+  CapacitacionDocente1756000035000,
 ];

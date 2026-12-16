@@ -137,8 +137,18 @@ export interface DatosVacantePractica {
   funcionesRelevantes: string | null;
 }
 
+/**
+ * Escenario SINTÉTICO de capacitación docente (DT §12.3). `responsableId` es el docente dueño del grupo (`null` en los 20
+ * escenarios base). Ausente en toda práctica real: su matriz de permisos no cambia.
+ */
+export interface CapacitacionDePractica {
+  responsableId: string | null;
+}
+
 export interface DatosPractica extends DatosVacantePractica {
   id: string;
+  /** Solo en escenarios de capacitación; lo adjunta el repositorio al leer. */
+  capacitacion?: CapacitacionDePractica | null;
   /** Consecutivo del Formulario Único de Registro; lo asigna la base. */
   numeroFur: number | null;
   estudianteId: string;
@@ -626,6 +636,9 @@ export class Practica {
       case Rol.EMPRESA:
         return actor.empresaId !== null && actor.empresaId === this.datos.empresaId;
       case Rol.TUTOR:
+        // Capacitación: aislada por docente aunque compartan escuela — el dueño del grupo o el tutor que asignó
+        // administración (E02). Las prácticas reales conservan la regla de siempre.
+        if (this.datos.capacitacion) return actor.id === this.datos.capacitacion.responsableId || actor.id === this.datos.tutorId;
         return actor.id === this.datos.tutorId || actor.escuelas.includes(this.datos.escuelaId);
       case Rol.COORDINADOR:
       case Rol.ANALISTA:

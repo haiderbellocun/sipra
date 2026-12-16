@@ -20,6 +20,7 @@ import {
 import { Rol } from '../../../domain/value-objects/rol.vo';
 import { Actor } from '../practicas/gestionar-practica.use-case';
 import { escuelasDeReportes, exigirReportes } from './alcance-reportes';
+import { docenteCapacitacion } from '../practicas/capacitacion-alcance';
 
 export type TipoReporteBitacora = 'seguimiento' | 'evalua_tu_proceso' | 'mensaje_libre' | 'calificacion_docente';
 
@@ -307,7 +308,9 @@ export class ReportesSgpUseCase {
 
   private alcance(filtro: FiltroPracticas, actor: Actor): FiltroPracticas {
     const escuelaIds = escuelasDeReportes(actor);
-    return escuelaIds ? { ...filtro, escuelaIds } : filtro;
+    // Capacitación aislada por docente (DT §12.3): el reporte del docente no incluye escenarios de otros docentes.
+    const capacitacionPropiaDe = docenteCapacitacion(actor) ?? undefined;
+    return { ...filtro, ...(escuelaIds ? { escuelaIds } : {}), ...(capacitacionPropiaDe ? { capacitacionPropiaDe } : {}) };
   }
 
   private visible(practica: Practica, actor: Actor): boolean {

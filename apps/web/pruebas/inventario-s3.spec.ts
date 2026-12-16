@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import { EjecucionEvaluacionS3 } from '../src/app/core/models/inventario-s3.model';
 import {
   barraIndeterminada, bytesTexto, motivoRegla, textoValidacion, duracionTexto, enMarcha, pendientesContenido, porSegundo, textoDatos, porcentajeTexto, puedeCancelar, puedeIniciar, puedePausar, puedeReanudar,
-  puedeReintentar, rotuloTipo, textoEtapa, textoProgreso, tonoEstado,
+  puedeReintentar, rotuloTipo, textoEtapa, textoProgreso, tonoEstado, textoCedula, CEDULA_SIN_CLAVE,
 } from '../src/app/features/gestion/inventario-s3.util';
 
 /** Pantalla «Evaluación documental S3» (contingencia SGP, §7.38): utilidades puras y reglas de la vista. */
@@ -112,5 +112,25 @@ describe('Evaluación S3 · reglas de la vista', () => {
     assert.match(rutas, /path: 'gestion\/inventario-s3',[\s\S]{0,300}rolGuard\('administrador'\)\],[\s\S]{0,80}loadComponent/);
     assert.match(fuente('layout/navegacion.ts'), /ruta: '\/gestion\/inventario-s3', etiqueta: 'Evaluación documental S3'.*roles: ROLES_EVALUACION_S3/);
     assert.match(fuente('core/auth/roles.ts'), /ROLES_EVALUACION_S3: readonly Rol\[\] = \['administrador'\]/);
+  });
+});
+
+describe('Evaluación S3 · cédulas según la clave del servicio', () => {
+  it('muestra la cédula enmascarada tal como la entrega la API', () => {
+    assert.equal(textoCedula('••••••0101', true), '••••••0101');
+    assert.equal(textoCedula('••••••0101', false), '••••••0101');
+  });
+  it('sin clave en la API: «sin clave», no el guion que parecía «no hay cédula»', () => {
+    assert.equal(textoCedula(null, false), CEDULA_SIN_CLAVE);
+    assert.equal(textoCedula(null, true), '—');
+    assert.equal(textoCedula(undefined, true), '—');
+  });
+  it('la vista avisa cuando cedulasDisponibles es falso y usa textoCedula en tabla y detalle', () => {
+    const vista = fuente('features/gestion/inventario-s3.component.ts');
+    assert.match(vista, /!config\(\)!\.cedulasDisponibles/);
+    assert.match(vista, /data-cedulas-no-disponibles/);
+    assert.match(vista, /cedula\(f\.cedula\)/);
+    assert.match(vista, /cedula\(d\.cedula\)/);
+    assert.doesNotMatch(vista, /f\.cedula \?\? '—'/);
   });
 });

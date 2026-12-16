@@ -24,6 +24,8 @@ import { ActorActual } from '../auth/actor.decorator';
 import { Autenticado, Roles } from '../auth/roles.decorator';
 import { AuditoriaService } from '../modules/auditoria.service';
 
+const UUID_CAPACITACION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @ApiTags('Prácticas')
 @ApiBearerAuth()
 @Controller('practicas')
@@ -56,6 +58,9 @@ export class PracticasController {
   @ApiQuery({ name: 'cargadoMinimo', required: false, description: '% mínimo de documentos cargados' })
   @ApiQuery({ name: 'aprobadoMinimo', required: false, description: '% mínimo de documentos aprobados' })
   @ApiQuery({ name: 'cantidad', required: false, description: 'Máximo de registros (por defecto 200)' })
+  @ApiQuery({ name: 'capacitacion', required: false, description: 'solo | excluir | retiradas (esta última, solo administración)' })
+  @ApiQuery({ name: 'capacitacionDocente', required: false, description: 'Solo administración: UUID del docente responsable del grupo' })
+  @ApiQuery({ name: 'capacitacionEscenario', required: false, description: 'Solo administración: E01–E20' })
   @ApiResponse({ status: 200, type: [PracticaRespuestaDto] })
   async listar(
     @ActorActual() actor: Actor,
@@ -72,6 +77,9 @@ export class PracticasController {
     @Query('cargadoMinimo') cargadoMinimo?: string,
     @Query('aprobadoMinimo') aprobadoMinimo?: string,
     @Query('cantidad') cantidad?: string,
+    @Query('capacitacion') capacitacion?: string,
+    @Query('capacitacionDocente') capacitacionDocente?: string,
+    @Query('capacitacionEscenario') capacitacionEscenario?: string,
   ): Promise<PracticaRespuestaDto[]> {
     await this.auditoria.verificarUsoAnomalo(actor.id, actor.correo);
     const numero = (v?: string) => (v !== undefined && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : undefined);
@@ -90,6 +98,9 @@ export class PracticasController {
         porcentajeCargadoMinimo: numero(cargadoMinimo),
         porcentajeAprobadoMinimo: numero(aprobadoMinimo),
         limite: Math.min(numero(cantidad) ?? 200, 1000),
+        capacitacion: capacitacion === 'solo' || capacitacion === 'excluir' || capacitacion === 'retiradas' ? capacitacion : undefined,
+        capacitacionDocenteId: capacitacionDocente && UUID_CAPACITACION.test(capacitacionDocente) ? capacitacionDocente : undefined,
+        capacitacionEscenario: capacitacionEscenario && /^E(0[1-9]|1\d|20)$/.test(capacitacionEscenario) ? capacitacionEscenario : undefined,
       },
       actor,
     );

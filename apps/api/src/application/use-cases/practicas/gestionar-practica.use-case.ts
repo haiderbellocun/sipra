@@ -33,8 +33,9 @@ import {
 import { Nit } from '../../../domain/value-objects/nit.vo';
 import {
   ActualizarVacanteDto, CambiarEstadoOperativoDto, CrearPracticaDto, DestinoOperativoDto, GobiernoPracticaDto, ModificarPracticaDto,
-  PracticaRespuestaDto,
+  CapacitacionPracticaDto, PracticaRespuestaDto,
 } from '../../dtos/practica.dto';
+import { CAPACITACION_LECTURA, CapacitacionLecturaPort, MarcaCapacitacion } from '../../../domain/ports/out/capacitacion.port';
 import { ConflictException } from '@nestjs/common';
 import { BitacoraUseCase } from './bitacora.use-case';
 import { CorregirDatosPracticaDto, CorreccionDatosPracticaRespuestaDto } from '../../dtos/acta-iniciacion.dto';
@@ -135,6 +136,34 @@ function diaDesdeTexto(texto: string): Date {
 const diaIso = (d: Date | null): string | null => (d ? d.toISOString().slice(0, 10) : null);
 const mismoDia = (a: Date | null, b: Date | null): boolean => diaIso(a) === diaIso(b);
 
+/**
+ * Capacitación docente (§12.3): filtros del listado. El docente responsable, el escenario y las generaciones retiradas
+ * revelan el ejercicio o pertenecen a la operación de la capacitación: solo administración. Los demás perfiles pueden
+ * pedir «solo capacitación» o «sin capacitación»; el alcance (`aplicarAlcance`) se aplica igual después.
+ */
+export function filtroCapacitacionPara(filtro: FiltroPracticas, actor: Pick<Actor, 'rol'>): FiltroPracticas {
+  if (actor.rol === Rol.ADMINISTRADOR) return filtro;
+  return {
+    ...filtro, capacitacionDocenteId: undefined, capacitacionEscenario: undefined,
+    capacitacion: filtro.capacitacion === 'retiradas' ? undefined : filtro.capacitacion,
+  };
+}
+
+const ROLES_VEN_ETIQUETA_CAPACITACION: readonly Rol[] = [
+  Rol.TUTOR, Rol.COORDINADOR, Rol.ANALISTA, Rol.DIRECTOR, Rol.ADMINISTRADOR, Rol.EXTENSION, Rol.AUXILIAR,
+];
+
+/** Etiqueta discreta para los perfiles internos; grupo, docente y escenario solo para administración. */
+export function capacitacionPara(marca: MarcaCapacitacion | null, rol: Rol): CapacitacionPracticaDto | null {
+  if (!marca || !ROLES_VEN_ETIQUETA_CAPACITACION.includes(rol)) return null;
+  if (rol !== Rol.ADMINISTRADOR) return { etiqueta: 'Capacitación' };
+  return {
+    etiqueta: 'Capacitación', grupo: marca.grupo === null ? null : `G${String(marca.grupo).padStart(3, '0')}`,
+    docenteId: marca.docenteId, docenteNombre: marca.docenteNombre, escenario: marca.escenario,
+    escenarioTitulo: marca.escenarioTitulo, vigente: marca.vigente,
+  };
+}
+
 @Injectable()
 export class GestionarPracticaUseCase {
   private readonly acompanamiento = new AcompanamientoDomainService();
@@ -153,6 +182,7 @@ export class GestionarPracticaUseCase {
     @Optional() private readonly cargueEstudiante?: CargueEstudianteService,
     @Optional() @Inject(PERIODO_REPOSITORY) private readonly periodos?: PeriodoRepositoryPort,
     @Optional() private readonly bitacoraUc?: BitacoraUseCase,
+    @Optional() @Inject(CAPACITACION_LECTURA) private readonly capacitacion?: CapacitacionLecturaPort,
   ) {}
 
   /** Crea la práctica y, con ella, sus obligaciones normativas (M5). */
@@ -235,7 +265,7 @@ export class GestionarPracticaUseCase {
     actor: Actor,
   ): Promise<PracticaRespuestaDto[]> {
     const { busqueda, porcentajeCargadoMinimo, porcentajeAprobadoMinimo, ...resto } = filtro;
-    let filtroSeguro = this.aplicarAlcance(resto, actor);
+    let filtroSeguro = this.aplicarAlcance(filtroCapacitacionPara(resto, actor), actor);
 
     // Búsqueda del SGP: documento, correo o nombre. Se resuelve a identidades
     // antes de consultar, así el alcance sigue aplicándose en la consulta.
@@ -246,8 +276,10 @@ export class GestionarPracticaUseCase {
       filtroSeguro = { ...filtroSeguro, estudianteIds: ids };
     }
 
-    const practicas = await this.practicas.listar(filtroSeguro);
-    const respuestas = await Promise.all(practicas.map((p) => this.presentar(p, actor)));
+    // Segunda barrera: la misma regla del expediente (`visiblePara`) sobre lo que devolvió la consulta.
+    const practicas = (await this.practicas.listar(filtroSeguro)).filter((p) => p.visiblePara(actor));
+    const marcas = await this.capacitacion?.porPracticas(practicas.map((p) => p.id)) ?? new Map<string, MarcaCapacitacion>();
+    const respuestas = await Promise.all(practicas.map((p) => this.presentar(p, actor, marcas.get(p.id) ?? null)));
     return respuestas.filter((r) =>
       (porcentajeCargadoMinimo === undefined || r.avance.porcentajeCargado >= porcentajeCargadoMinimo) &&
       (porcentajeAprobadoMinimo === undefined || r.avance.porcentajeAprobado >= porcentajeAprobadoMinimo),
@@ -917,7 +949,8 @@ export class GestionarPracticaUseCase {
       case Rol.EMPRESA:
         return { ...filtro, empresaId: actor.empresaId ?? '__sin_empresa__', estudianteId: undefined };
       case Rol.TUTOR:
-        return { ...filtro, escuelaIds: actor.escuelas, estudianteId: undefined };
+        // Capacitación aislada por docente (DT §12.3): nunca los escenarios de otro docente de su escuela.
+        return { ...filtro, escuelaIds: actor.escuelas, estudianteId: undefined, capacitacionPropiaDe: actor.id };
       case Rol.COORDINADOR:
       case Rol.ANALISTA:
       case Rol.DIRECTOR: {
@@ -951,8 +984,9 @@ export class GestionarPracticaUseCase {
   }
 
   /** Proyección del expediente para el actor: columnas filtradas en el servidor. */
-  async presentar(practica: Practica, actor: Actor): Promise<PracticaRespuestaDto> {
+  async presentar(practica: Practica, actor: Actor, marca?: MarcaCapacitacion | null): Promise<PracticaRespuestaDto> {
     const datos = practica.instantanea();
+    const marcaCapacitacion = marca !== undefined ? marca : (await this.capacitacion?.porPracticas([practica.id]))?.get(practica.id) ?? null;
     const [documentos, obligaciones, estudiante, empresa, tutor] = await Promise.all([
       this.documentos.listarPorPractica(practica.id),
       this.obligaciones.listarPorPractica(practica.id),
@@ -1044,6 +1078,7 @@ export class GestionarPracticaUseCase {
         practica.puedeTransicionarA(e),
       ),
       ultimaActividad: datos.ultimaActividad.toISOString(),
+      capacitacion: capacitacionPara(marcaCapacitacion, actor.rol),
     };
     // Minimización por rol: cada perfil recibe solo lo que su función requiere.
     return proyectarPracticaPara(actor.rol, completa);

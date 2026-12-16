@@ -52,6 +52,8 @@ export interface FiltroMesaRut {
   estados: readonly string[];
   /** `null` = sin restricción de escuela. */
   escuelas: readonly string[] | null;
+  /** Docente que consulta: fuera los escenarios de capacitación de otros docentes (DT §12.3). `null`/ausente = sin restricción. */
+  docenteCapacitacion?: string | null;
 }
 
 export interface ResumenSupervisionRut {

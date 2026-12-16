@@ -10,7 +10,7 @@ import {
   DatosObligacion, EstadoObligacion, Obligacion, TipoObligacion,
 } from '../../../../domain/entities/obligacion.entity';
 import {
-  CicloAcademico, DatosPractica, EstadoPractica, ModalidadPractica, OrigenRegistro, Practica,
+  CapacitacionDePractica, CicloAcademico, DatosPractica, EstadoPractica, ModalidadPractica, OrigenRegistro, Practica,
   ResponsableArlPractica, TipoRemuneracion,
 } from '../../../../domain/entities/practica.entity';
 import {
@@ -122,9 +122,10 @@ export const EmpresaMapper = {
 };
 
 export const PracticaMapper = {
-  aDominio(orm: PracticaOrm): Practica {
+  aDominio(orm: PracticaOrm, capacitacion: CapacitacionDePractica | null = null): Practica {
     return Practica.desde({
       id: orm.id,
+      capacitacion,
       estudianteId: orm.estudiante_id,
       programaId: orm.programa_id,
       escuelaId: orm.escuela_id,

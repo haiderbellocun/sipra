@@ -2377,6 +2377,22 @@ En la UI la cédula aparece **enmascarada** (`••••••0101`), como en 
 (`POST …/carpetas/:id/identidad`) la descifra y deja en la auditoría inmutable `cedula_contingencia_consultada`, sin el
 valor. La búsqueda por cédula va por `POST` y compara por HMAC.
 
+**La clave PII también la necesita la API.** El Job cifra y la API descifra para consultar, con la MISMA clave: el mismo
+secreto `sipra-contingencia-s3-pii`, versión `latest` (las llaves se derivan por HKDF; otra clave hace fallar la
+autenticación GCM). La API la recibe aunque tenga `AWS_S3_CONTINGENCIA_ENABLED=false` y ninguna llave AWS: solo sirve para
+descifrar en la consulta. La etapa `api` de `infra/gcp/desplegar-local.cmd` la monta y comprueba que exista;
+`--set-secrets` reemplaza el conjunto completo, así que omitirla la quita en cada despliegue. Comportamiento:
+- **Sin clave:** el listado y el detalle devuelven `cedula: null` y `configuracion.cedulasDisponibles=false`. La pantalla
+  muestra un aviso y «sin clave» en la columna, en lugar de «—», que se reserva para «la carpeta no tiene cédula». La
+  consulta individual y la búsqueda por documento responden 503 (`sin_clave_pii`). Al arrancar, la API registra
+  `cedulas_no_disponibles` (solo el nombre de la variable).
+- **Clave incorrecta:** el descifrado ya no falla en silencio. Se registra un aviso por consulta,
+  `pii_descifrado_fallido contexto=listado|detalle|consulta_individual fallidos=N total=M`, solo con códigos y conteos:
+  nunca cédulas, nombres, claves ni bytes cifrados. La consulta individual responde 503 (`pii_no_descifrable`) sin el
+  error crudo del cifrado, y no se audita porque no entrega ningún valor.
+- **Permisos:** todas las rutas de la contingencia exigen el rol administrador. La auditoría de «Ver cédula» registra
+  `{estado, disponible}`, nunca el valor.
+
 **Trabajador y reanudación.** El trabajo largo lo hace la CLI `npm run s3:evaluacion` (o la API en dev con
 `CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO`, que en pre y prod está prohibido), con un arriendo en la base de 120 s que se
 renueva en cada paso.
@@ -3923,6 +3939,222 @@ Despliegue: el cambio del SINU simulado (matrículas por documento) llega a dev 
 la API; sin él, la carta de los escenarios avisa que no encuentra la matrícula. Los documentos sintéticos no requieren
 despliegue: los escribe la herramienta, desde el PC, en el almacenamiento de dev.
 
+### 12.3 Capacitación docente: escenarios independientes por docente (solo `dev`)
+
+Cada docente activo recibe su PROPIO grupo con los 20 escenarios de §12.2: 20 estudiantes sintéticos, sus prácticas,
+documentos (49 PDF), validaciones, obligaciones y bitácora. El docente entra con su cuenta y los encuentra en los
+módulos de siempre (Prácticas, expediente, mesas). Lo que haga en su grupo no toca el de otro docente ni los 20
+escenarios base, que se conservan.
+
+```bash
+# Plan (solo lee; funciona también ANTES de migrar)
+SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- planificar --base sipra_dev --almacen local
+# Crear los grupos que falten (idempotente)
+SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- crear       --base sipra_dev --almacen local [--docente <uuid>]
+# Integridad, asignación, documentos y aislamiento
+SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- verificar   --base sipra_dev --almacen local [--docente <uuid>]
+# Restablecer UN docente (el código lo muestra «planificar»)
+SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- restablecer --base sipra_dev --almacen local --docente <uuid> --confirmar RESTABLECER-G001-V01 --administrador <uuid>
+```
+
+- **Código.**
+  - Migración `1756000035000-CapacitacionDocente`.
+  - Herramienta en `seeds/`: `capacitacion-docente.datos.ts` (identificadores, nombres, alcance, clasificación),
+    `capacitacion-docente.retiro.ts` (retiro por el dominio) y `sembrar-capacitacion-docente.ts`.
+  - Reutiliza la construcción, la verificación y el generador de PDF de §12.2 con un «espacio» de IDs y estudiante
+    por grupo (`ContextoEscenario.espacio`, `PatronSintetico`).
+  - Lectura para la API: `CapacitacionLecturaPort` → `CapacitacionLecturaAdapter`.
+  - Pruebas: `test/capacitacion-docente.spec.ts` y `apps/web/pruebas/capacitacion-docente.spec.ts`.
+- **Registro.**
+  - `capacitacion_grupos`: número de grupo 1–899, docente único, generación 1–99 y conteo de restablecimientos.
+  - `capacitacion_practicas`: práctica → grupo (NULL = escenario base), generación, escenario E01–E20 y vigencia.
+  - Un CHECK ata el ID de la práctica a su grupo y generación; un índice único impide dos escenarios vigentes iguales
+    en un grupo. `sipra_app` tiene SELECT, INSERT y UPDATE, sin DELETE.
+- **Identificadores.** Espacio propio, que no choca con los de §12.2 ni con las semillas:
+  - IDs `00000000-0000-4GGG-aVVV-TTNN…` (GGG grupo, VVV generación);
+  - documentos `19GGGVVNN` + DV NUIP válido;
+  - correos `nombre.apellido.cGGGVVNN@estudiante.cun.edu.co`;
+  - nombres ficticios realistas, deterministas y distintos dentro del grupo.
+- **Quién recibe grupo.** `tutor` activo, con permiso `escritura`, no sintético (ni `00000000-0000-…` ni correo de
+  prueba) y con alguna escuela que tenga programa en el catálogo de matrícula de dev. Los demás se REPORTAN en
+  `planificar` con su motivo: `cuenta_sintetica`, `inactivo`, `solo_consulta`, `sin_escuela`, `sin_programa`. No se
+  inventan asignaciones ni se amplían permisos; una escuela sin programa (hoy `ESC-SOC`) se avisa y no se usa.
+- **Alcance.** Cada escenario conserva su programa si el docente lo tiene; si no, toma por turno uno de los programas
+  de sus escuelas (`ADM`/`ESC-NEG`, `SIS`/`ESC-ING`, `COM`/`ESC-COM`). Periodo, modalidad, fechas y situación no
+  cambian. El docente queda asignado en 19 prácticas; **E02 queda sin docente** para el ejercicio de asignación
+  administrativa.
+- **Permisos y aislamiento (0.73.0).** No se crea ningún permiso ni rol. Para las prácticas REALES la matriz de §5 no
+  cambia. Para los escenarios de capacitación, el DOCENTE queda aislado aunque comparta escuela con otros:
+  - **Regla.** Un docente alcanza un escenario de capacitación solo si es el dueño del grupo o su tutor asignado.
+    Consecuencias: E02 (sin docente) lo ve el dueño del grupo; si administración le asigna otro tutor, ese tutor también
+    lo alcanza; los 20 escenarios base solo los ve su tutor asignado.
+  - **Dónde se aplica.**
+    - En el dominio: `Practica.visiblePara` usa `DatosPractica.capacitacion`, que el repositorio adjunta al leer
+      (`PracticaRepositoryAdapter.conCapacitacion`, una consulta por lote). Así quedan cubiertos expediente, historial,
+      documentos (listar, abrir, descargar, decidir), bitácora y calificación, cierre, carta, solicitud de ARL, ADRES y
+      los casos de las mesas. Un acceso ajeno responde 404 genérico y queda auditado (`acceso_fuera_de_alcance`).
+    - En SQL, con el mismo predicado (`capacitacion-sql.ts`), en todo lo que el docente consulta por escuela: listado
+      de prácticas (`capacitacionPropiaDe`, que fija el caso de uso y no el cliente), cola de las Mesas de RUT y de
+      Cámara, expediente documental, tablero de cumplimiento, detalle analítico y CSV, reporte SGP de prácticas y
+      costos de IA por estudiante. El listado vuelve a filtrar con `visiblePara` como segunda barrera.
+  - **Quién no cambia.** Administración conserva el acceso institucional a todos los grupos. Coordinación, analista,
+    director, auxiliar y extensión conservan su alcance de siempre (por escuela o institucional). Las mesas de EPS y de
+    Actas no las opera el docente.
+  - **Residual.** Los conteos agregados sin identidades (totales de la analítica, supervisión de mesas, reporte de
+    fuentes) siguen contando los escenarios de la escuela.
+  - Lo que solo hace administración (asignar el docente de E02, corrección administrativa de E14) sigue igual.
+- **Documentos.** El mismo generador institucional de 0.71.0 (emisores ficticios, marca de simulación en el pie y en
+  los metadatos, sin pistas), con los datos del estudiante del grupo. Rutas
+  `practicas/<práctica del grupo>/<tipo>/<nombre opaco>`: ningún grupo comparte archivo con otro.
+- **Etiqueta y filtros.**
+  - `GET /api/v1/practicas` agrega `capacitacion`. Perfiles internos: `{ etiqueta: 'Capacitación' }`. Administración
+    también recibe grupo, docente responsable, escenario y título. Estudiante y empresa: `null`.
+  - Filtros: `capacitacion=solo|excluir` (internos), y `retiradas`, `capacitacionDocente` y `capacitacionEscenario` solo
+    administración (`filtroCapacitacionPara` descarta los demás).
+  - El listado excluye SIEMPRE las prácticas retiradas, salvo `capacitacion=retiradas`.
+  - Web: etiqueta discreta «Capacitación» junto al nombre, y en el panel de filtros Capacitación, Docente responsable y
+    Escenario (los dos últimos solo administración). Estado, escuela y programa usan los filtros de siempre.
+  - El docente nunca ve el código ni el título del escenario: revelarían la inconsistencia que debe encontrar.
+- **Cartas.** El SINU simulado responde la matrícula de un documento del rango de capacitación solo si su estudiante
+  está activo y tiene práctica vigente de un grupo; programa y periodo salen de esa práctica.
+- **Restablecer** (un docente, con `--docente`, `--confirmar RESTABLECER-Gnnn-Vnn` y `--administrador <uuid>`):
+  - es un acto ADMINISTRATIVO: `--administrador` debe ser un usuario administrador activo;
+  - en la misma transacción se escribe un registro de auditoría inmutable `capacitacion_grupo_restablecido`
+    (actor = el administrador; entidad `capacitacion_grupo`, id = el docente; metadatos: grupo, generación retirada y
+    nueva, y conteos; sin nombres, correos ni documentos);
+  - las generaciones anteriores se conservan en `capacitacion_practicas` (no vigentes, con fecha de retiro) junto con
+    sus prácticas, documentos y decisiones: la trazabilidad es completa;
+  - auditoría, evidencias, consentimientos y cartas son inmutables; por eso no se borra NADA;
+  - se crea una generación NUEVA (IDs, estudiantes, documentos y archivos nuevos);
+  - la anterior se RETIRA por el dominio: la práctica llega a un estado final (anulada; en práctica → suspendida →
+    cancelada; los finales quedan igual), lo pendiente se devuelve para que salga de las mesas (documentos, EPS y actas,
+    motivo `otro` en el acta) a nombre del administrador que restablece, y los estudiantes quedan inactivos;
+  - avance optimista de la generación: dos ejecuciones simultáneas no restablecen dos veces;
+  - otros docentes, escenarios base y datos reales no se tocan.
+- **Guardas.** Las de §12.2 (`SIPRA_AMBIENTE=dev`, `--base` = `current_database()`, conexión local o Cloud SQL Auth
+  Proxy) más `--almacen`:
+  - con `STORAGE_DRIVER=gcs` debe coincidir con `GCS_BUCKET`, no parecer de qa/pre/prod y existir;
+  - en local, `--almacen local`;
+  - se aborta si un usuario ajeno usa un correo o documento del grupo.
+  La herramienta no escribe auditoría (carga de datos) y su salida solo lleva IDs, códigos y conteos.
+- **`verificar`.**
+  - Por grupo: 20 estudiantes y 20 prácticas vigentes, registro completo, comprobaciones de §12.2 con el patrón del
+    grupo, docente en 19 y E02 sin docente, escuelas dentro del alcance, documentos del rango, archivos presentes con
+    huella y marca, y el PDF de E07 con SU estudiante.
+  - Global: ningún documento de identidad repetido, ningún documento de capacitación colgado de otro grupo o de una
+    práctica real, y ninguna práctica real en el registro.
+
+**Probado en local (16-dic-2026)**, en una transacción revertida sobre `sipra_dev` con la migración aplicada dentro de
+ella: 96 comprobaciones, 0 fallas; al revertir no queda ninguna fila ni tabla. Se comprobó:
+- crear 3 grupos (60 escenarios); repetir crea 0;
+- ESC-SOC y «sin escuela» reportados y sin grupo;
+- `verificar` sin fallas;
+- A aprueba su E07 y el E07 de B no cambia; rutas distintas;
+- dos docentes de ESC-NEG: ninguno ve el E07 ni el E02 del otro; una práctica real de la escuela sigue visible para
+  ambos; administración y coordinación ven los dos grupos; el listado, el expediente documental (también pedido por
+  ID), el cumplimiento, la analítica, la cola RUT/Cámara y los costos de IA excluyen el grupo ajeno;
+- filtros del listado y exposición por rol;
+- matrícula sintética para la carta;
+- restablecer A: generación 1 en estados finales, 0 pendientes en mesas, 20 estudiantes inactivos, B y los datos
+  reales idénticos (huella de filas), nada borrado, UN registro de auditoría a nombre del administrador, pendientes
+  devueltos a su nombre y las dos generaciones trazables en el registro;
+- `verificar` de nuevo sin fallas.
+
+**Plan local** (`planificar` real sobre `sipra_dev`):
+
+| Grupo | Docente | Escuela | Programa | Estudiantes | Documentos |
+|---|---|---|---|---|---|
+| G001 | `2688378d…` | ESC-ING | SIS | 20 | 49 |
+| G002 | `998e2e3a…` | ESC-NEG | ADM | 20 | 49 |
+| — | `fcf6afa6…` | ESC-ING | — | excluido: solo consulta | — |
+
+Total: 40 estudiantes y 98 PDF. Las cuentas `00000000-…` son de semillas y se excluyen.
+
+**GCP dev** (`it-fab-contenido-edu-3`). Requiere que la API desplegada incluya esta versión (migración, etiqueta,
+filtros, SINU simulado). Desde el PC, con el Cloud SQL Auth Proxy en 127.0.0.1 y el `.env` de dev
+(`STORAGE_DRIVER=gcs`, `GCS_BUCKET=<bucket de dev>`, `JWT_SECRETO`, credenciales de la base):
+
+```bash
+# 1. Plan, sin escribir nada (puede correr antes de migrar)
+SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- planificar --base <base de dev> --almacen <bucket de dev>
+# 2. Con autorización: desplegar la API (aplica la migración 1756000035000) y luego
+SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- crear      --base <base de dev> --almacen <bucket de dev>
+SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- verificar  --base <base de dev> --almacen <bucket de dev>
+# 3. Restablecer a un docente después de una sesión
+SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- restablecer --base <base de dev> --almacen <bucket de dev> --docente <uuid> --confirmar <código de «planificar»> --administrador <uuid>
+```
+
+Si los 20 escenarios base no existen en dev, `crear` solo registra los que encuentre; se siembran antes con
+`seed:escenarios crear` (§12.2).
+
+**Despliegue de la versión consolidada en dev (Windows CMD, una etapa por vez).** Requiere el árbol Git limpio
+(commit hecho por el propietario). NO se ejecuta la etapa `evaluacion-s3`: el Job S3 conserva su imagen y su
+configuración.
+
+```bat
+infra\gcp\desplegar-local.cmd verificar
+infra\gcp\desplegar-local.cmd construir
+infra\gcp\desplegar-local.cmd publicar
+rem Aplica la migración 1756000035000 (solo crea capacitacion_grupos y capacitacion_practicas)
+infra\gcp\desplegar-local.cmd migraciones
+rem API (conserva CONTINGENCIA_S3_CLAVE_PII ← sipra-contingencia-s3-pii) y web
+infra\gcp\desplegar-local.cmd api
+infra\gcp\desplegar-local.cmd web
+infra\gcp\desplegar-local.cmd comprobar
+```
+
+**Carga desde el PC (CMD)**, con el Cloud SQL Auth Proxy en 127.0.0.1:5434 y una red que no intercepte el TLS de
+Cloud SQL (puerto 3307; con inspección TLS el proxy falla con «certificate signed by unknown authority»):
+
+```bat
+cloud-sql-proxy.exe --port 5434 it-fab-contenido-edu-3:us-east1:proysocial-piloto-sql
+rem En otra consola, desde la raíz del repositorio:
+set SIPRA_AMBIENTE=dev
+set DB_HOST=127.0.0.1
+set DB_PORT=5434
+set DB_NAME=sipra
+set DB_USER=sipra_app
+set DB_SSL=false
+set STORAGE_DRIVER=gcs
+set GCS_BUCKET=it-fab-contenido-edu-3-sipra-dev-docs
+for /f "delims=" %p in ('gcloud secrets versions access latest --secret=sipra-db-password --project=it-fab-contenido-edu-3') do set "DB_PASSWORD=%p"
+rem 1. Plan en solo lectura
+set PGOPTIONS=-c default_transaction_read_only=on
+npm run seed:capacitacion --workspace=@sipra/api -- planificar --base sipra --almacen it-fab-contenido-edu-3-sipra-dev-docs
+set PGOPTIONS=
+rem 2. Con autorización: crear y verificar
+npm run seed:capacitacion --workspace=@sipra/api -- crear     --base sipra --almacen it-fab-contenido-edu-3-sipra-dev-docs
+npm run seed:capacitacion --workspace=@sipra/api -- verificar --base sipra --almacen it-fab-contenido-edu-3-sipra-dev-docs
+rem 3. Restablecer un docente (código de «planificar»; administrador que lo autoriza)
+npm run seed:capacitacion --workspace=@sipra/api -- restablecer --base sipra --almacen it-fab-contenido-edu-3-sipra-dev-docs --docente <uuid> --confirmar RESTABLECER-Gnnn-Vnn --administrador <uuid>
+set DB_PASSWORD=
+```
+
+**Guía de ejercicios.** El docente recibe solo la consigna; el resultado esperado es para el facilitador.
+
+| Esc. | Consigna para el docente | Resultado esperado (facilitador) |
+|---|---|---|
+| E01 | Revise el expediente del estudiante recién inscrito. | Identifica que aún no hay documentos y qué se le exige. |
+| E02 | Ubique a este estudiante y su acompañamiento. | Nota que no tiene docente y lo escala; la asignación la hace administración. |
+| E03 | Revise la práctica en curso. | Confirma que los iniciales están aprobados y sigue el seguimiento. |
+| E04 | Revise la práctica en curso. | Detecta que inició sin documentos y gestiona el requerimiento. |
+| E05 | Revise los documentos de esta modalidad. | Reconoce que la modalidad exige documentos y que faltan, sin compuerta ARL. |
+| E06 | Revise el certificado de salud en la Mesa. | Lee el escaneo: la lectura automática fue insuficiente, decide con el documento. |
+| E07 | Revise el certificado de salud en la Mesa. | Todo coincide y está vigente: aprueba. |
+| E08 | Revise el certificado de salud en la Mesa. | La identificación no es la del estudiante: devuelve. |
+| E09 | Revise el certificado de salud en la Mesa. | La expedición está vencida: devuelve. |
+| E10 | Revise el plan de mejoramiento. | El escaneo es ilegible: lo marca ilegible o lo devuelve. |
+| E11 | Revise el plan de mejoramiento reenviado. | Compara v1 (devuelta) con v2 y decide la v2. |
+| E12 | Revise el acta de inicio. | Coincide con SIPRA: aprueba. |
+| E13 | Revise el acta de inicio. | La ARL del acta no corresponde a lo registrado: devuelve. |
+| E14 | Revise el acta de inicio. | La remuneración no coincide: lo reporta; la corrección es administrativa. |
+| E15 | Revise si la práctica puede cerrarse. | Todo aprobado, nota 4,2: procede el cierre normal; nota que «Evalúa tu proceso» está sin responder. |
+| E16 | Revise si la práctica puede cerrarse. | Cierre normal con nota 3,9 y la evaluación del proceso respondida. |
+| E17 | Revise si la práctica puede cerrarse. | Faltan documentos: solo procede el cierre excepcional, justificado. |
+| E18 | Revise la práctica cerrada. | Reprobada (2,4): consulta, sin acciones de cierre. |
+| E19 | Revise la práctica cerrada. | Cerrada y aprobada (4,6): consulta del histórico. |
+| E20 | Emita la carta de presentación. | Carta con la matrícula sintética y el límite de registro del periodo. |
+
 ---
 
 ## 13. Pruebas
@@ -5068,6 +5300,60 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.73.0 — 16 de diciembre de 2026
+
+Capacitación docente: escenarios independientes por docente (§12.3).
+- **Herramienta `seed:capacitacion`** con `planificar`, `crear`, `verificar` y `restablecer`; solo `dev`, idempotente,
+  con guardas de base y de almacenamiento antes de escribir. Cada docente elegible recibe 20 estudiantes sintéticos con
+  los escenarios E01–E20 adaptados a su alcance, 49 PDF propios y E02 sin docente. Los no elegibles se reportan con su
+  motivo; no se amplían permisos ni se inventan asignaciones.
+- **Migración `1756000035000-CapacitacionDocente`**: `capacitacion_grupos` y `capacitacion_practicas`, sin DELETE para
+  `sipra_app`. Los 20 escenarios base se registran como grupo base.
+- **Restablecer sin borrar**: nueva generación; la anterior se retira por el dominio (estado final, pendientes
+  devueltos, estudiantes inactivos).
+- **API y web**: campo `capacitacion` en el listado (etiqueta para internos, detalle solo para administración), filtros
+  `capacitacion`, `capacitacionDocente` y `capacitacionEscenario`, prácticas retiradas fuera del listado, matrícula
+  sintética del SINU simulado para las cartas de los grupos.
+- **Corrección**: la comprobación de esquema de `seed:escenarios` contaba también `historico.practicas` y abortaba
+  («no tiene el esquema de SIPRA migrado»); ahora mira solo el esquema actual.
+- **Pruebas**: `test/capacitacion-docente.spec.ts` (API) y `pruebas/capacitacion-docente.spec.ts` (web); E2E local en
+  transacción revertida con 80 comprobaciones sin fallas.
+- **Aislamiento por docente**: un docente solo alcanza su propio grupo aunque comparta escuela, en el dominio
+  (`visiblePara`) y en cada consulta SQL por escuela (listado, colas RUT y Cámara, expediente documental, cumplimiento,
+  analítica, reporte SGP, costos de IA). Las prácticas reales y administración no cambian.
+- **Auditoría del restablecimiento**: exige `--administrador`; registro `capacitacion_grupo_restablecido` en la misma
+  transacción; lo pendiente se devuelve a nombre de ese administrador; las generaciones anteriores quedan trazables.
+- **Pruebas**: `test/capacitacion-aislamiento.spec.ts` (dos docentes de la misma escuela: expediente, historial,
+  gobierno, listado, documentos, decisión, bitácora y calificación) y E2E local con 96 comprobaciones.
+
+### 0.72.0 — 15 de diciembre de 2026
+
+Incidente: la consulta de carpetas S3 en GCP mostraba «—» en todas las cédulas, aunque estaban cifradas en la base
+(118.771 carpetas con `cedula_cifrada`).
+- **Causa raíz.** `sipra-api-dev` nunca tuvo `CONTINGENCIA_S3_CLAVE_PII`, en ninguna de sus revisiones 00001 a 00006: la
+  etapa `api` de `desplegar-local.cmd` no la montaba. Sin clave, el caso de uso devolvía `null` sin avisar y la pantalla
+  ocultaba «Ver cédula», así que el 503 nunca se veía. La consulta SQL, el DTO y la serialización estaban bien. El Job tenía
+  la clave y cifraba con normalidad.
+- **Corrección en GCP dev** (revisión `sipra-api-dev-00007-zp2`). Solo se agregó
+  `CONTINGENCIA_S3_CLAVE_PII ← sipra-contingencia-s3-pii:latest`, el mismo secreto y la misma versión que usa el Job,
+  sin rotar la clave. La comparación con la 00006 no muestra ningún otro cambio: misma imagen, los mismos 25 valores,
+  OIDC, `AWS_S3_CONTINGENCIA_ENABLED=false`, ninguna llave AWS y la misma cuenta de servicio, que ya tenía
+  `secretAccessor`. El Job no se tocó.
+- **Corrección permanente.** El secreto se agregó a la etapa `api` del guion. En el código:
+  - el caso de uso cuenta los fallos de descifrado y avisa solo con códigos y conteos (`alAvisar`);
+  - nuevo código `pii_no_descifrable`, que el controlador responde con 503;
+  - aviso de arranque `cedulas_no_disponibles`;
+  - en la pantalla, aviso cuando `cedulasDisponibles=false` y el texto «sin clave» en la cédula (`textoCedula`).
+  Detalle en §7.38.
+- **Pruebas.** `test/evaluacion-s3-cedulas.spec.ts` (15) cubre:
+  - clave presente, ausente e incorrecta;
+  - enmascaramiento;
+  - avisos sin datos sensibles;
+  - roles;
+  - auditoría sin el valor;
+  - el guion de despliegue.
+  En la web, 3 casos en `pruebas/inventario-s3.spec.ts`.
 
 ### 0.71.0 — 15 de diciembre de 2026
 

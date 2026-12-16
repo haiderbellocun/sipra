@@ -80,6 +80,17 @@ export interface AvanceDocumental {
   momentoActual: 1 | 2 | 3 | null;
 }
 
+/** Capacitación docente: etiqueta para todos; grupo, docente responsable y escenario solo para administración. */
+export interface CapacitacionPractica {
+  etiqueta: string;
+  grupo?: string | null;
+  docenteId?: string | null;
+  docenteNombre?: string | null;
+  escenario?: string;
+  escenarioTitulo?: string;
+  vigente?: boolean;
+}
+
 export interface Practica {
   id: string;
   estudianteId: string;
@@ -132,6 +143,8 @@ export interface Practica {
   disparadoresSenal: string[];
   transicionesPosibles: EstadoPractica[];
   ultimaActividad: string;
+  /** Escenario sintético de capacitación docente; null en una práctica real. */
+  capacitacion?: CapacitacionPractica | null;
 }
 
 export interface FiltroPracticas {
@@ -139,6 +152,8 @@ export interface FiltroPracticas {
   nivel?: string; asignacion?: 'asignado' | 'sin_asignacion' | ''; busqueda?: string;
   movimientoDesde?: string; movimientoHasta?: string; cargadoMinimo?: number | null;
   aprobadoMinimo?: number | null; cantidad?: number;
+  /** Capacitación docente: solo | excluir (todos los internos); retiradas, docente y escenario solo administración. */
+  capacitacion?: '' | 'solo' | 'excluir' | 'retiradas'; capacitacionDocente?: string; capacitacionEscenario?: string;
 }
 
 export interface RegistroFur {

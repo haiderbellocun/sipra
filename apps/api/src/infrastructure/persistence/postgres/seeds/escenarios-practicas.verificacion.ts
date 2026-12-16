@@ -86,8 +86,23 @@ export interface FilaEscenario {
   esperado: DefinicionEscenario;
 }
 
+/** Patrón sintético que deben cumplir los estudiantes (base por defecto; la capacitación docente pasa el suyo). */
+export interface PatronSintetico {
+  prefijoId: string;
+  correo: (correo: string) => boolean;
+  nombre: (nombre: string) => boolean;
+  documento: RegExp;
+}
+
+export const PATRON_BASE: PatronSintetico = {
+  prefijoId: PREFIJO_ESCENARIOS,
+  correo: (c) => /^prueba\.estudiante\d{2}@/.test(c) && c.endsWith(DOMINIO_CORREO_ESCENARIOS),
+  nombre: (n) => n.startsWith(NOMBRE_ESCENARIOS),
+  documento: RANGO_DOCUMENTOS_ESCENARIOS,
+};
+
 /** Comprobaciones comunes (sin base). Devuelve la lista de problemas; vacía = todo en orden. */
-export function verificarFilas(filas: readonly FilaEscenario[]): string[] {
+export function verificarFilas(filas: readonly FilaEscenario[], patron: PatronSintetico = PATRON_BASE): string[] {
   const problemas: string[] = [];
   const validador = new Pdf417DomainService();
   if (filas.length !== TOTAL_ESCENARIOS) problemas.push(`Se esperaban ${TOTAL_ESCENARIOS} escenarios y hay ${filas.length}`);
@@ -100,13 +115,13 @@ export function verificarFilas(filas: readonly FilaEscenario[]): string[] {
   for (const f of filas) {
     const e = f.estudiante;
     const c = f.codigo;
-    if (!e.id.startsWith(PREFIJO_ESCENARIOS)) problemas.push(`${c}: el estudiante no usa el espacio de IDs reservado`);
+    if (!e.id.startsWith(patron.prefijoId)) problemas.push(`${c}: el estudiante no usa el espacio de IDs reservado`);
     if (e.rol !== Rol.ESTUDIANTE) problemas.push(`${c}: el usuario no tiene rol estudiante`);
     if (!e.activo) problemas.push(`${c}: el estudiante no está activo`);
     // Sin PII real: correo, nombre y documento del patrón sintético reservado.
-    if (!/^prueba\.estudiante\d{2}@/.test(e.correo) || !e.correo.endsWith(DOMINIO_CORREO_ESCENARIOS)) problemas.push(`${c}: correo fuera del patrón sintético`);
-    if (!e.nombre.startsWith(NOMBRE_ESCENARIOS)) problemas.push(`${c}: nombre fuera del patrón sintético`);
-    if (!e.documento || !RANGO_DOCUMENTOS_ESCENARIOS.test(e.documento) || validador.verificarNumero(e.documento) !== true) {
+    if (!patron.correo(e.correo)) problemas.push(`${c}: correo fuera del patrón sintético`);
+    if (!patron.nombre(e.nombre)) problemas.push(`${c}: nombre fuera del patrón sintético`);
+    if (!e.documento || !patron.documento.test(e.documento) || validador.verificarNumero(e.documento) !== true) {
       problemas.push(`${c}: documento fuera del rango sintético o con dígito de verificación inválido`);
     }
 
@@ -136,7 +151,7 @@ export function verificarFilas(filas: readonly FilaEscenario[]): string[] {
 }
 
 /** Atajo para los planes en memoria (antes de escribir). */
-export function verificarPlanes(planes: readonly PlanEscenario[]): string[] {
+export function verificarPlanes(planes: readonly PlanEscenario[], patron: PatronSintetico = PATRON_BASE): string[] {
   return verificarFilas(planes.map((pl) => ({
     codigo: pl.definicion.codigo, estudiante: pl.estudiante, esperado: pl.definicion,
     practica: {
@@ -145,7 +160,7 @@ export function verificarPlanes(planes: readonly PlanEscenario[]): string[] {
       fechaFin: pl.practica.fechaFin, arlVerificada: pl.practica.arlVerificada, arlFechaAfiliacion: pl.practica.arlFechaAfiliacion,
       nota: pl.practica.nota, cerradaEn: pl.practica.cerradaEn,
     },
-  })));
+  })), patron);
 }
 
 // ── Documentos sintéticos ───────────────────────────────────────────────────────────────────────────────────────────

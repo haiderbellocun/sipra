@@ -12,12 +12,13 @@ import { EstadoVacioComponent } from '@shared/components/estado-vacio.component'
 import { SenalEstadoComponent } from '@shared/components/senal-estado.component';
 import { MetricaV3, TiraMetricasComponent } from '@shared/components/tira-metricas.component';
 import { EtiquetaPipe } from '@shared/pipes/etiquetas.pipe';
+import { detalleCapacitacion, docentesResponsables, ESCENARIOS_CAPACITACION } from './capacitacion.util';
 
 /** Valores por defecto de los filtros del panel (los de «Limpiar»). */
 const FILTROS_INICIALES = {
   busqueda: '', periodo: '', programa: '', regional: '', modalidad: '', estado: '', asignacion: '' as '' | 'asignado' | 'sin_asignacion',
   nivel: '', movimientoDesde: '', movimientoHasta: '', cargadoMinimo: null as number | null, aprobadoMinimo: null as number | null,
-  cantidad: 200,
+  cantidad: 200, capacitacion: '' as '' | 'solo' | 'excluir' | 'retiradas', capacitacionDocente: '', capacitacionEscenario: '',
 };
 
 /**
@@ -111,6 +112,7 @@ import { puedeDistribuir } from './distribucion-docentes.util';
     .nombre a:focus-visible { outline: 2px solid var(--signal-active); outline-offset: 2px; border-radius: 2px; }
     .meta { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text-secondary); }
     .meta .cod, .sub .cod { color: var(--text-muted); }
+    .cap { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 11px; line-height: 16px; color: var(--text-secondary); vertical-align: 1px; }
     .sub { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text-secondary); }
     .motivos { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; line-height: 16px; color: var(--text-secondary); max-width: 32ch; }
     .motivos[data-tono='en_riesgo'] { color: var(--peligro); }
@@ -267,6 +269,28 @@ import { puedeDistribuir } from './distribucion-docentes.util';
         <label for="f-hasta">Movimiento hasta <input id="f-hasta" class="ctl" type="date" [(ngModel)]="f.movimientoHasta" /></label>
         <label for="f-cargado">% cargados mínimo <input id="f-cargado" class="ctl" type="number" min="0" max="100" [(ngModel)]="f.cargadoMinimo" /></label>
         <label for="f-aprobado">% aprobados mínimo <input id="f-aprobado" class="ctl" type="number" min="0" max="100" [(ngModel)]="f.aprobadoMinimo" /></label>
+        @if (interno) {
+          <label for="f-capacitacion">Capacitación
+            <select id="f-capacitacion" class="ctl" [(ngModel)]="f.capacitacion">
+              <option value="">Todas</option><option value="solo">Solo capacitación</option><option value="excluir">Sin capacitación</option>
+              @if (esAdmin()) { <option value="retiradas">Capacitación retirada</option> }
+            </select>
+          </label>
+        }
+        @if (esAdmin()) {
+          <label for="f-cap-docente">Docente responsable
+            <select id="f-cap-docente" class="ctl" [(ngModel)]="f.capacitacionDocente">
+              <option value="">Todos</option>
+              @for (d of docentesCapacitacion(); track d.id) { <option [value]="d.id">{{ d.nombre }}</option> }
+            </select>
+          </label>
+          <label for="f-cap-escenario">Escenario de capacitación
+            <select id="f-cap-escenario" class="ctl" [(ngModel)]="f.capacitacionEscenario">
+              <option value="">Todos</option>
+              @for (e of escenariosCapacitacion; track e.codigo) { <option [value]="e.codigo">{{ e.codigo }} · {{ e.titulo }}</option> }
+            </select>
+          </label>
+        }
         <label for="f-cantidad">Cantidad
           <select id="f-cantidad" class="ctl" [(ngModel)]="f.cantidad">
             <option [ngValue]="50">50</option><option [ngValue]="200">200</option><option [ngValue]="500">500</option>
@@ -318,7 +342,8 @@ import { puedeDistribuir } from './distribucion-docentes.util';
             @for (p of visibles(); track p.id; let primero = $first) {
               <tr [class.actual]="estudiante && primero">
                 <td class="c-estudiante">
-                  <div class="nombre"><a [routerLink]="['/practicas', p.id]">{{ p.estudianteNombre }}</a></div>
+                  <div class="nombre"><a [routerLink]="['/practicas', p.id]">{{ p.estudianteNombre }}</a>@if (p.capacitacion) { <span class="cap" title="Estudiante sintético de capacitación docente">{{ p.capacitacion.etiqueta }}</span> }</div>
+                  @if (detalleCapacitacion(p.capacitacion); as dc) { <div class="meta cap-detalle">{{ dc }}</div> }
                   <div class="meta">{{ p.programaId }} · {{ p.ciclo | etiqueta }}{{ p.regional ? ' · ' + p.regional : '' }}@if (p.numeroFur) { · <span class="cod">FUR {{ p.numeroFur }}</span> }</div>
                 </td>
                 <td class="c-practica">
@@ -387,6 +412,12 @@ export class PracticasComponent implements OnInit {
   }
   /** El avance documental y el docente solo se muestran a quien los recibe del servidor. */
   readonly veAvance = computed(() => tieneRol(['estudiante', 'tutor', 'coordinador', 'analista', 'director', 'administrador'], this.sesion.rol()));
+  readonly esAdmin = computed(() => this.sesion.rol() === 'administrador');
+  readonly escenariosCapacitacion = ESCENARIOS_CAPACITACION;
+  readonly detalleCapacitacion = detalleCapacitacion;
+  /** Docentes responsables ya vistos (se conservan al filtrar, para poder cambiar de docente sin limpiar). */
+  private readonly docentesVistos = signal<{ id: string; nombre: string }[]>([]);
+  readonly docentesCapacitacion = computed(() => this.docentesVistos());
   readonly esCoordinacionOAdmin = computed(() => tieneRol(['coordinador', 'analista', 'administrador'], this.sesion.rol()));
   /** G6 · distribuir estudiantes entre docentes facilitadores: solo coordinación y analista. */
   readonly puedeDistribuir = computed(() => puedeDistribuir(this.sesion.rol()));
@@ -432,7 +463,7 @@ export class PracticasComponent implements OnInit {
 
   /** Filtros del panel distintos del valor inicial (la búsqueda y la señal están a la vista). */
   filtrosActivos(): number {
-    const claves = ['periodo', 'programa', 'regional', 'modalidad', 'estado', 'asignacion', 'nivel', 'movimientoDesde', 'movimientoHasta', 'cargadoMinimo', 'aprobadoMinimo', 'cantidad'] as const;
+    const claves = ['periodo', 'programa', 'regional', 'modalidad', 'estado', 'asignacion', 'nivel', 'movimientoDesde', 'movimientoHasta', 'cargadoMinimo', 'aprobadoMinimo', 'cantidad', 'capacitacion', 'capacitacionDocente', 'capacitacionEscenario'] as const;
     return claves.filter((k) => (this.f[k] ?? '') !== (FILTROS_INICIALES[k] ?? '')).length;
   }
 
@@ -451,11 +482,13 @@ export class PracticasComponent implements OnInit {
   async consultar(): Promise<void> {
     this.cargando.set(true);
     try {
-      this.practicas.set(await firstValueFrom(this.api.listarPracticas({
+      const lista = await firstValueFrom(this.api.listarPracticas({
         ...this.f,
         cargadoMinimo: this.f.cargadoMinimo ?? undefined,
         aprobadoMinimo: this.f.aprobadoMinimo ?? undefined,
-      })));
+      }));
+      this.practicas.set(lista);
+      if (this.esAdmin()) this.docentesVistos.set(docentesResponsables([...this.docentesVistos().map((d) => ({ etiqueta: '', docenteId: d.id, docenteNombre: d.nombre })), ...lista.map((p) => p.capacitacion)]));
     } catch {
       this.practicas.set([]);
     } finally {

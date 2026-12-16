@@ -150,3 +150,15 @@ export const ROTULO_TIPO: Record<string, string> = {
   planilla_aportes: 'Planilla de aportes', documento_identidad: 'Documento de identidad', hoja_vida: 'Hoja de vida', otro: 'Otro', no_determinado: 'No determinado',
 };
 export const rotuloTipo = (t: string): string => ROTULO_TIPO[t] ?? t;
+
+/** Texto de la cédula cuando el servicio NO tiene la clave para descifrarla (la cédula existe, pero no se puede mostrar). */
+export const CEDULA_SIN_CLAVE = 'sin clave';
+
+/**
+ * Cédula para la tabla y el detalle: la enmascarada que entrega la API; «sin clave» si la API no tiene
+ * `CONTINGENCIA_S3_CLAVE_PII` (antes se veía «—» y parecía que no había cédula); «—» si no hay cédula.
+ */
+export function textoCedula(enmascarada: string | null | undefined, cedulasDisponibles: boolean): string {
+  if (enmascarada) return enmascarada;
+  return cedulasDisponibles ? '—' : CEDULA_SIN_CLAVE;
+}

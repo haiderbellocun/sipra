@@ -9,6 +9,7 @@ import {
 import { AvanceDocumental, AvanceDocumentalDomainService } from '../../../domain/services/avance-documental.domain-service';
 import { Actor } from '../practicas/gestionar-practica.use-case';
 import { escuelasDeReportes, exigirReportes } from './alcance-reportes';
+import { docenteCapacitacion } from '../practicas/capacitacion-alcance';
 
 /** Estado de una obligación documental según su última versión (las seis categorías suman los exigidos). */
 export type EstadoObligacion = 'sin_cargar' | 'en_proceso' | 'en_revision' | 'correccion' | 'rechazado' | 'aprobado';
@@ -432,6 +433,7 @@ export class ReportesAnaliticaUseCase {
       programaId: filtro.programa || undefined, modalidad: filtro.modalidad || undefined, estado: filtro.estado || undefined,
       ciclo: filtro.ciclo || undefined, empresa: filtro.empresa || undefined, semestre: filtro.semestre,
       sector: filtro.sector || undefined, ciudad: filtro.ciudad || undefined,
+      docenteCapacitacion: docenteCapacitacion(actor) ?? undefined,
       modalidades: filtro.tipoReceptor === 'interna_cun' ? MODALIDADES_ARTICULADAS
         : filtro.tipoReceptor === 'externa' ? Object.values(ModalidadPractica).filter((m) => !MODALIDADES_ARTICULADAS.includes(m)) : undefined,
     };

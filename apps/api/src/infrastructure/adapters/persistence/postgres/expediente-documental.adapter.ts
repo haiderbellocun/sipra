@@ -13,6 +13,7 @@ import { ValidacionEpsOrm } from '../../../persistence/postgres/entities/validac
 import { ValidacionActaMapper } from './validacion-acta.adapter';
 import { ValidacionDocumentoEmpresarialMapper } from './validacion-documento-empresarial.adapter';
 import { ValidacionEpsMapper } from './validacion-eps.adapter';
+import { sqlSinCapacitacionAjena } from './capacitacion-sql';
 
 /**
  * Lectura de la Mesa de Validación Documental: SOLO LECTURA y por lotes. Siempre las mismas consultas, sin importar cuántas prácticas
@@ -65,6 +66,7 @@ export class ExpedienteDocumentalLecturaAdapter implements ExpedienteDocumentalL
          LEFT JOIN usuarios t ON t.id = p.tutor_id
         WHERE ($1::uuid IS NULL OR p.id = $1::uuid)
           AND ($2::boolean = false OR (p.escuela_id = ANY($3::text[]) OR ($4::uuid IS NOT NULL AND p.tutor_id = $4::uuid)))
+          AND ${sqlSinCapacitacionAjena('p', '$4')}
           AND ($5::text IS NULL OR p.escuela_id = $5)
           AND ($6::text IS NULL OR p.modalidad = $6)
           AND ($7::text IS NULL OR u.nombre ILIKE '%' || $7 || '%' OR u.documento = $7)

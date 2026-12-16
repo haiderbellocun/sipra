@@ -9,7 +9,7 @@ import {
 import { leerError } from '@shared/utils/errores';
 import {
   ROTULO_ESTADO, ROTULO_IDENTIDAD, ROTULO_PROCESO, ROTULO_VALIDACION, ROTULO_VINCULO, motivoRegla, rotuloRegla, textoValidacion, tonoValidacion, barraIndeterminada, bytesTexto, duracionTexto, enMarcha, entero, pendientesContenido, porSegundo, textoDatos,
-  porcentajeTexto, puedeCancelar, puedeIniciar, puedePausar, puedeReanudar, puedeReintentar, rotuloTipo, textoEtapa, textoProgreso, tonoEstado,
+  CEDULA_SIN_CLAVE, porcentajeTexto, puedeCancelar, textoCedula, puedeIniciar, puedePausar, puedeReanudar, puedeReintentar, rotuloTipo, textoEtapa, textoProgreso, tonoEstado,
   tonoIdentidad, tonoVinculo,
 } from './inventario-s3.util';
 
@@ -89,6 +89,12 @@ const CONFIRMACION = 'EVALUAR TODO';
 
     @if (!config()?.habilitada && cargado()) {
       <p class="tarjeta vacio">La contingencia S3 no está habilitada en la API de este ambiente: se puede monitorear, pero no iniciar desde aquí.</p>
+    }
+    @if (cargado() && config() && !config()!.cedulasDisponibles) {
+      <p class="tarjeta vacio" role="status" data-cedulas-no-disponibles>
+        Cédulas no disponibles en este servicio: falta la clave de identidad de la contingencia (CONTINGENCIA_S3_CLAVE_PII). Las
+        cédulas guardadas siguen cifradas en la base y no se pierden; aquí se muestran como «{{ sinClave }}» hasta configurar la clave.
+      </p>
     }
 
     <section class="tarjeta cabecera" aria-labelledby="t-ev">
@@ -231,7 +237,7 @@ const CONFIRMACION = 'EVALUAR TODO';
                     <td class="mono">{{ f.identificador.slice(0, 12) }}…</td>
                     <td class="nw"><span [class]="'etiqueta etiqueta--' + tonoV(f.vinculoEstado)">{{ f.sourceRecordId ?? rotuloVinculo[f.vinculoEstado] }}</span></td>
                     <td class="mono">{{ f.estudiante ?? '—' }}</td>
-                    <td class="mono">{{ f.cedula ?? '—' }}</td>
+                    <td class="mono">{{ cedula(f.cedula) }}</td>
                     <td><span [class]="'etiqueta etiqueta--' + tonoI(f.identidadEstado)">{{ rotuloIdentidad[f.identidadEstado] }}</span></td>
                     <td class="num">{{ n(f.documentosEvaluados) }} / {{ n(f.objetos) }}</td>
                     <td class="num">{{ n(f.documentosError) }}</td>
@@ -259,7 +265,7 @@ const CONFIRMACION = 'EVALUAR TODO';
           <div><dt>Estudiante (seudónimo)</dt><dd class="mono">{{ d.estudiante ?? '—' }}</dd></div>
           <div><dt>Prácticas del estudiante</dt><dd>{{ d.practicasDelEstudiante ?? '—' }}</dd></div>
           <div><dt>Identidad</dt><dd>{{ rotuloIdentidad[d.identidadEstado] }}{{ d.identidadMetodo === 'otra_practica_del_estudiante' ? ' · heredada de otra práctica' : '' }}</dd></div>
-          <div><dt>Cédula</dt><dd class="mono">{{ revelada()?.cedula ?? d.cedula ?? '—' }}
+          <div><dt>Cédula</dt><dd class="mono">{{ revelada()?.cedula ?? cedula(d.cedula) }}
             @if (d.cedula && !revelada()) { <button type="button" class="boton compacto" style="margin-left:6px" (click)="verIdentidad(d.id)">Ver cédula</button> }</dd></div>
           @if (revelada()?.nombre) { <div><dt>Nombre (del certificado)</dt><dd>{{ revelada()!.nombre }}</dd></div> }
           @if (d.practica; as p) {
@@ -338,6 +344,11 @@ export class EvaluacionDocumentalS3Component implements OnInit {
   protected readonly docSel = signal<ObjetoS3 | null>(null);
   protected readonly reglas = signal<ReglaS3[] | null>(null);
   protected readonly config = computed(() => this.estado()?.configuracion ?? null);
+  protected readonly sinClave = CEDULA_SIN_CLAVE;
+  /** Enmascarada si existe; «sin clave» si el servicio no puede descifrar; «—» si la carpeta no tiene cédula. */
+  protected cedula(enmascarada: string | null): string {
+    return textoCedula(enmascarada, this.config()?.cedulasDisponibles ?? true);
+  }
   protected readonly ej = computed(() => this.estado()?.ejecucion ?? null);
 
   protected limite = 20;

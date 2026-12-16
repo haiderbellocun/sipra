@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import {
   FiltroAnalitica, PeriodoAnalitica, PracticaAnalitica, ReportesAnaliticaPort, VersionAnalitica,
 } from '../../../../domain/ports/out/reportes-analitica.port';
+import { sqlSinCapacitacionAjena } from './capacitacion-sql';
 
 /**
  * Filtro común de prácticas, parametrizado. `escuelaIds` vacío (alcance sin escuelas) no devuelve nada; ausente, no acota.
@@ -166,19 +167,24 @@ export class ReportesAnaliticaAdapter implements ReportesAnaliticaPort {
     }));
   }
 
-  /** Con semestre sintético, el filtro de semestre se suma como `$11`; sin él, la tabla auxiliar no se nombra. */
+  /**
+   * `$11`: docente que consulta (capacitación aislada por docente, DT §12.3; NULL = sin restricción). Con semestre
+   * sintético, ese filtro se suma como `$12`; sin él, la tabla auxiliar no se nombra.
+   */
   private donde(): string {
-    const base = DONDE.replace('/*CIUDAD*/', this.conUbicacion ? CIUDAD_SINTETICA : CIUDAD_REAL);
+    const base = `${DONDE.replace('/*CIUDAD*/', this.conUbicacion ? CIUDAD_SINTETICA : CIUDAD_REAL)}
+  AND ${sqlSinCapacitacionAjena('p', '$11')}`;
     return this.conSemestre
       ? `${base}
-  AND ($11::int IS NULL OR EXISTS (SELECT 1 FROM ${TABLA_SEMESTRE_SINTETICO} s11 WHERE s11.practica_id = p.id AND s11.semestre = $11))`
+  AND ($12::int IS NULL OR EXISTS (SELECT 1 FROM ${TABLA_SEMESTRE_SINTETICO} s11 WHERE s11.practica_id = p.id AND s11.semestre = $12))`
       : base;
   }
 
 
   private parametros(f: FiltroAnalitica): unknown[] {
     const base = [f.periodos ? [...f.periodos] : null, f.escuelaIds ? [...f.escuelaIds] : null, f.programaId ?? null, f.modalidad ?? null,
-      f.estado ?? null, f.ciclo ?? null, f.empresa ?? null, f.modalidades ? [...f.modalidades] : null, f.sector ?? null, f.ciudad ?? null];
+      f.estado ?? null, f.ciclo ?? null, f.empresa ?? null, f.modalidades ? [...f.modalidades] : null, f.sector ?? null, f.ciudad ?? null,
+      f.docenteCapacitacion ?? null];
     return this.conSemestre ? [...base, f.semestre ?? null] : base;
   }
 }

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
-  Between, ILike, In, IsNull, LessThanOrEqual, MoreThanOrEqual, Not, Repository,
+  Between, FindOperator, ILike, In, IsNull, LessThanOrEqual, MoreThanOrEqual, Not, Raw, Repository,
 } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { RegistroAuditoria } from '../../../../domain/entities/auditoria.entity';
@@ -37,6 +37,7 @@ import {
   UsuarioMapper, VacanteMapper,
   BitacoraMapper, SolicitudArlMapper, PqrsMapper,
 } from './mappers';
+import { sqlIdsCapacitacionAjena, SQL_RESPONSABLES_CAPACITACION } from './capacitacion-sql';
 
 @Injectable()
 export class UsuarioRepositoryAdapter implements UsuarioRepositoryPort {
@@ -92,7 +93,20 @@ export class PracticaRepositoryAdapter implements PracticaRepositoryPort {
 
   async buscarPorId(id: string): Promise<Practica | null> {
     const orm = await this.repo.findOne({ where: { id } });
-    return orm ? PracticaMapper.aDominio(orm) : null;
+    return orm ? (await this.conCapacitacion([orm]))[0] : null;
+  }
+
+  /**
+   * Adjunta a cada práctica su marca de capacitación (dueño del grupo): `Practica.visiblePara` la usa para aislar los
+   * escenarios sintéticos entre docentes. Una consulta por lote; las prácticas reales no tienen marca.
+   */
+  private async conCapacitacion(filas: PracticaOrm[]): Promise<Practica[]> {
+    if (filas.length === 0) return [];
+    const marcas: { practica_id: string; docente_id: string | null }[] = await this.repo.manager.query(
+      SQL_RESPONSABLES_CAPACITACION, [filas.map((f) => f.id)],
+    );
+    const porId = new Map(marcas.map((m) => [m.practica_id, { responsableId: m.docente_id }]));
+    return filas.map((f) => PracticaMapper.aDominio(f, porId.get(f.id) ?? null));
   }
 
   async listar(filtro: FiltroPracticas): Promise<Practica[]> {
@@ -102,7 +116,7 @@ export class PracticaRepositoryAdapter implements PracticaRepositoryPort {
       take: filtro.limite ?? 200,
       skip: filtro.desplazamiento ?? 0,
     });
-    return filas.map((fila) => PracticaMapper.aDominio(fila));
+    return this.conCapacitacion(filas);
   }
 
   async contar(filtro: FiltroPracticas): Promise<number> {
@@ -114,12 +128,12 @@ export class PracticaRepositoryAdapter implements PracticaRepositoryPort {
       where: { estudiante_id: estudianteId, periodo_academico: periodoAcademico, estado: Not('anulada') },
       order: { creada_en: 'DESC' },
     });
-    return orm ? PracticaMapper.aDominio(orm) : null;
+    return orm ? (await this.conCapacitacion([orm]))[0] : null;
   }
 
   async guardar(datos: DatosPractica): Promise<Practica> {
     const guardada = await this.repo.save(PracticaMapper.aOrm(datos));
-    return PracticaMapper.aDominio(guardada);
+    return PracticaMapper.aDominio(guardada, datos.capacitacion ?? null);
   }
 
   /**
@@ -143,6 +157,8 @@ export class PracticaRepositoryAdapter implements PracticaRepositoryPort {
     if (filtro.ciclo) where.ciclo = filtro.ciclo;
     if (filtro.conTutor === true) where.tutor_id = Not(IsNull());
     if (filtro.conTutor === false) where.tutor_id = IsNull();
+    const capacitacion = condicionCapacitacion(filtro);
+    if (capacitacion) where.id = capacitacion;
     if (filtro.movimientoDesde && filtro.movimientoHasta) {
       where.ultima_actividad = Between(filtro.movimientoDesde, filtro.movimientoHasta);
     } else if (filtro.movimientoDesde) {
@@ -152,6 +168,32 @@ export class PracticaRepositoryAdapter implements PracticaRepositoryPort {
     }
     return where;
   }
+}
+
+/**
+ * Capacitación docente: las generaciones RETIRADAS al restablecer nunca aparecen (salvo que se pidan); el resto de
+ * condiciones se suma a la misma subconsulta sobre `capacitacion_practicas` (un índice por grupo y vigencia).
+ */
+export function condicionCapacitacion(filtro: FiltroPracticas): FindOperator<string> {
+  const partes: ((a: string) => string)[] = [];
+  const params: Record<string, unknown> = {};
+  if (filtro.capacitacion === 'retiradas') partes.push((a) => `${a} IN (SELECT practica_id FROM capacitacion_practicas WHERE NOT vigente)`);
+  else partes.push((a) => `${a} NOT IN (SELECT practica_id FROM capacitacion_practicas WHERE NOT vigente)`);
+  if (filtro.capacitacion === 'solo') partes.push((a) => `${a} IN (SELECT practica_id FROM capacitacion_practicas WHERE vigente)`);
+  if (filtro.capacitacion === 'excluir') partes.push((a) => `${a} NOT IN (SELECT practica_id FROM capacitacion_practicas)`);
+  if (filtro.capacitacionDocenteId) {
+    params.capDocente = filtro.capacitacionDocenteId;
+    partes.push((a) => `${a} IN (SELECT c.practica_id FROM capacitacion_practicas c JOIN capacitacion_grupos g ON g.numero = c.grupo WHERE g.docente_id = :capDocente)`);
+  }
+  if (filtro.capacitacionEscenario) {
+    params.capEscenario = filtro.capacitacionEscenario;
+    partes.push((a) => `${a} IN (SELECT practica_id FROM capacitacion_practicas WHERE escenario = :capEscenario)`);
+  }
+  if (filtro.capacitacionPropiaDe) {
+    params.capPropia = filtro.capacitacionPropiaDe;
+    partes.push((a) => `${a} NOT IN (${sqlIdsCapacitacionAjena(':capPropia')})`);
+  }
+  return Raw((a) => partes.map((p) => p(a)).join(' AND '), params) as FindOperator<string>;
 }
 
 @Injectable()

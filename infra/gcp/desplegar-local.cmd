@@ -337,7 +337,9 @@ rem ═════════════════════════�
 call :imagen_publicada %IMAGEN_API% || goto :fin_error
 rem La autenticación NO tiene valor por defecto: se declara antes de llamar (AUTH_MODO=oidc u abierto).
 if not defined AUTH_MODO (echo   ✗ Declare AUTH_MODO antes de esta etapa ^(oidc o abierto^). & goto :fin_error)
-for %%s in (%SECRETO_DB_APP% %SECRETO_JWT%) do (
+rem La clave PII es la MISMA del Job (mismo secreto, :latest): sin ella la consulta de carpetas S3 muestra «—» en las cédulas.
+rem --set-secrets REEMPLAZA el conjunto completo: si no va aquí, cada despliegue la quita. Nunca se rota desde este guion.
+for %%s in (%SECRETO_DB_APP% %SECRETO_JWT% %SECRETO_CLAVE_PII%) do (
   call :existe_secreto %%s || (echo   ✗ falta el secreto %%s & goto :fin_error)
 )
 rem AUTH_MODO=abierto (ingreso sin contraseña, solo dev) deja el servicio PRIVADO: solo por gcloud run services proxy. Nunca público.
@@ -361,13 +363,13 @@ rem Almacenamiento de documentos: bucket privado (STORAGE_DRIVER=gcs). Debe exis
 call gcloud storage buckets describe gs://%BUCKET_DOCS% --project=%PROYECTO% >nul 2>&1 || (echo   ✗ No existe gs://%BUCKET_DOCS% ^(defina BUCKET_DOCS o créelo^). & goto :fin_error)
 call :cuenta_servicio || goto :fin_error
 echo.
-echo ▸ Servicio %SERVICIO_API% · %USUARIO_APP% · contingencia S3 APAGADA · sin secretos AWS · sin IA ni decisión automática
+echo ▸ Servicio %SERVICIO_API% · %USUARIO_APP% · contingencia S3 APAGADA · sin secretos AWS · clave PII de consulta · sin IA ni decisión automática
 call :confirmar "Desplegar %SERVICIO_API% con la imagen %ETIQUETA%" || goto :fin_error
 call gcloud run deploy %SERVICIO_API% --project=%PROYECTO% --region=%REGION% --image=%IMAGEN_API% ^
   --service-account=%SA% --set-cloudsql-instances=%CONEXION_SQL% %VISIBILIDAD% ^
   --port=8080 --memory=2Gi --cpu=1 --no-cpu-throttling --min-instances=0 --max-instances=4 --timeout=120 ^
   --set-env-vars=NODE_ENV=production,SIPRA_AMBIENTE=%AMBIENTE%,API_PREFIJO=api,API_VERSION=1,!AUTH_ENV!,DB_SOCKET_PATH=/cloudsql/%CONEXION_SQL%,DB_USER=%USUARIO_APP%,DB_NAME=%BASE%,STORAGE_DRIVER=gcs,GCS_BUCKET=%BUCKET_DOCS%,COLA_DRIVER=en_proceso,IA_DRIVER=simulado,IA_RESCATE_HABILITADO=false,AUTO_DECISION_DOCUMENTAL_HABILITADA=false,AWS_S3_CONTINGENCIA_ENABLED=false,CONTINGENCIA_S3_TRABAJADOR_EN_PROCESO=false,SINU_DRIVER=simulado,CORREO_DRIVER=consola,METRICAS_HABILITADAS=false,LOG_NIVEL=info,DOTENV_CONFIG_QUIET=true,GCP_PROYECTO=%PROYECTO%,GCP_REGION=%REGION% ^
-  --set-secrets=DB_PASSWORD=%SECRETO_DB_APP%:latest,JWT_SECRETO=%SECRETO_JWT%:latest!AUTH_SECRETOS! ^
+  --set-secrets=DB_PASSWORD=%SECRETO_DB_APP%:latest,JWT_SECRETO=%SECRETO_JWT%:latest,CONTINGENCIA_S3_CLAVE_PII=%SECRETO_CLAVE_PII%:latest!AUTH_SECRETOS! ^
   --quiet || goto :fin_error
 echo   ✓ %SERVICIO_API% desplegado
 goto :fin_ok

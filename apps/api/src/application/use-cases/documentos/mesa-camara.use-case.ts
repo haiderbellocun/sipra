@@ -38,6 +38,7 @@ import { DocumentoRespuestaDto } from '../../dtos/documento.dto';
 import { Actor } from '../practicas/gestionar-practica.use-case';
 import { GestionarDocumentoUseCase } from './gestionar-documento.use-case';
 import { ValidacionCamaraUseCase } from './validacion-camara.use-case';
+import { docenteCapacitacion } from '../practicas/capacitacion-alcance';
 
 const MINUTO_MS = 60_000;
 const DIA_MS = 86_400_000;
@@ -217,7 +218,7 @@ export class MesaCamaraUseCase {
   /** Elige y reserva el caso libre de mayor prioridad; cada reserva es atómica: si otra persona se adelanta, se prueba el siguiente. */
   async tomarSiguiente(actor: Actor, dto: TomarSiguienteCamaraDto = {}, ahora: Date = new Date()): Promise<ResultadoTomarSiguienteCamaraDto> {
     this.exigirOperador(actor);
-    const filas = await this.validaciones.listarMesaRut({ tipos: TIPOS_CAMARA, estados: [Estado.REVISION], escuelas: this.alcance(actor) });
+    const filas = await this.validaciones.listarMesaRut({ tipos: TIPOS_CAMARA, estados: [Estado.REVISION], escuelas: this.alcance(actor), docenteCapacitacion: docenteCapacitacion(actor) });
     const candidatos = filas
       .filter((f) => !this.reservaVigenteAjena(f, actor.id, ahora))
       .filter((f) => !this.inconsistente(f.estadoDocumento))
@@ -258,7 +259,7 @@ export class MesaCamaraUseCase {
     // La bandeja operativa lista lo que se puede revisar. Los demás estados los pide solo supervisión.
     const validos = Object.values(Estado) as string[];
     const pedidos = q.estado && esSupervisorRevisionCamara(actor.rol) ? q.estado.split(',').filter((e) => validos.includes(e)) : [Estado.REVISION as string];
-    const filas = await this.validaciones.listarMesaRut({ tipos: TIPOS_CAMARA, estados: pedidos.length > 0 ? pedidos : [Estado.REVISION], escuelas: this.alcance(actor) });
+    const filas = await this.validaciones.listarMesaRut({ tipos: TIPOS_CAMARA, estados: pedidos.length > 0 ? pedidos : [Estado.REVISION], escuelas: this.alcance(actor), docenteCapacitacion: docenteCapacitacion(actor) });
     const items = filas
       .filter((f) => this.pasaFiltros(f, q, actor, ahora))
       .map((f) => this.aItem(f, actor, ahora))

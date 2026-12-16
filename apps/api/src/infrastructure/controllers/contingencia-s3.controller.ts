@@ -169,7 +169,7 @@ export class ContingenciaS3Controller {
       return await f();
     } catch (e) {
       if (!(e instanceof SolicitudEvaluacionInvalida)) throw e;
-      if (e.codigo === 'deshabilitada' || e.codigo === 'sin_clave_pii') throw new ServiceUnavailableException(e.message);
+      if (e.codigo === 'deshabilitada' || e.codigo === 'sin_clave_pii' || e.codigo === 'pii_no_descifrable') throw new ServiceUnavailableException(e.message);
       if (e.codigo === 'no_encontrada') throw new NotFoundException(e.message);
       if (e.codigo === 'ya_en_curso' || e.codigo === 'transicion_invalida') throw new ConflictException(e.message);
       throw new BadRequestException(e.message);

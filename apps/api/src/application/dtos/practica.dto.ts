@@ -164,6 +164,20 @@ export class DestinoOperativoDto {
 
 /** Qué puede editar quien consulta (lo decide el servidor; la interfaz solo lo refleja). */
 /** Atajos de la interfaz: qué acciones ofrecer a quien consulta. No sustituyen la autorización de cada ruta. */
+/**
+ * Capacitación docente (§12.3). Todos los perfiles internos ven solo la etiqueta; el grupo, el docente responsable y el
+ * escenario (que revela la inconsistencia del ejercicio) solo los recibe administración.
+ */
+export class CapacitacionPracticaDto {
+  @ApiProperty({ example: 'Capacitación' }) etiqueta!: string;
+  @ApiPropertyOptional({ nullable: true, type: String, description: 'Solo administración. G001…; null = escenarios base.' }) grupo?: string | null;
+  @ApiPropertyOptional({ nullable: true, type: String, description: 'Solo administración' }) docenteId?: string | null;
+  @ApiPropertyOptional({ nullable: true, type: String, description: 'Solo administración' }) docenteNombre?: string | null;
+  @ApiPropertyOptional({ description: 'Solo administración (E01–E20)' }) escenario?: string;
+  @ApiPropertyOptional({ description: 'Solo administración' }) escenarioTitulo?: string;
+  @ApiPropertyOptional({ description: 'Solo administración: false = generación retirada al restablecer' }) vigente?: boolean;
+}
+
 export class AccionesPracticaDto {
   @ApiProperty() cambiarEstado!: boolean;
   @ApiProperty() editar!: boolean;
@@ -270,6 +284,8 @@ export class PracticaRespuestaDto {
   @ApiProperty({ type: [String], description: 'Estados a los que puede transicionar ahora.' })
   transicionesPosibles!: EstadoPractica[];
   @ApiProperty() ultimaActividad!: string;
+  @ApiPropertyOptional({ type: () => CapacitacionPracticaDto, nullable: true, description: 'Solo en escenarios sintéticos de capacitación' })
+  capacitacion?: CapacitacionPracticaDto | null;
 }
 
 /** Historial de la práctica: una fila por cambio relevante (proyección de solo lectura de la auditoría). */

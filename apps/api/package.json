@@ -61,6 +61,7 @@
     "migration:revert": "npm run typeorm -- migration:revert",
     "seed": "ts-node -r tsconfig-paths/register src/infrastructure/persistence/postgres/seeds/ejecutar-semillas.ts",
     "seed:escenarios": "ts-node -r tsconfig-paths/register src/infrastructure/persistence/postgres/seeds/sembrar-escenarios-practicas.ts",
+    "seed:capacitacion": "ts-node -r tsconfig-paths/register src/infrastructure/persistence/postgres/seeds/sembrar-capacitacion-docente.ts",
     "catalogos:cargar": "ts-node -r tsconfig-paths/register src/infrastructure/persistence/postgres/catalogos/cargar-catalogos.ts",
     "catalogos:estado": "ts-node -r tsconfig-paths/register src/infrastructure/persistence/postgres/catalogos/estado-catalogos.ts",
     "ia:evaluar": "ts-node -r tsconfig-paths/register herramientas/evaluar-lectura.ts"
