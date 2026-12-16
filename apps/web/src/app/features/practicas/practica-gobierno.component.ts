@@ -11,7 +11,9 @@ import {
 } from './gobierno-practica';
 
 /**
- * G5 · Gobierno de la práctica: «Editar práctica» (panel lateral) y «Cambiar estado» (diálogo).
+ * G5 · Gobierno de la práctica: «Cambiar estado» (diálogo) y «Editar práctica» (panel lateral), en la barra de acciones
+ * del ENCABEZADO del expediente (0.69.0). Es la ÚNICA instancia: el bloque de cierre, la pestaña «Datos» y los atajos
+ * del listado (`?accion=`) abren estos mismos diálogos con `abrirEstado` / `abrirEditor`.
  * Se muestra según `gobierno.permisos`, que proyecta el servidor: el docente asignado corrige fechas y estado;
  * coordinación y analista, además, los datos de la vacante; administración, además, la edición amplia (periodo,
  * empresa, docente, horas, nota), el retroceso a «Inscrito» y el cierre excepcional.
@@ -23,10 +25,13 @@ import {
   imports: [FormsModule],
   styles: [`
     :host { display:block; }
-    .estado-op { display:flex; align-items:center; gap:var(--sp-2); flex-wrap:wrap; font-size:var(--fs-sm); }
-    .estado-op strong { font-size:var(--fs-md); }
-    .pendientes { margin:var(--sp-3) 0 0; padding-left:1.1rem; font-size:var(--fs-sm); }
-    .acciones-g { display:flex; gap:var(--sp-2); flex-wrap:wrap; margin-top:var(--sp-3); }
+    .acciones-g { display:flex; gap:var(--sp-2); flex-wrap:wrap; align-items:center; }
+    .acciones-g:empty { display:none; }
+    @media (max-width: 560px) {
+      .acciones-g { display:grid; grid-template-columns:1fr 1fr; }
+      .acciones-g > :first-child { grid-column:1 / -1; }
+      .acciones-g .boton { width:100%; justify-content:center; }
+    }
 
     dialog.cajon { margin:0 0 0 auto; height:100dvh; max-height:100dvh; width:min(520px, 100vw); max-width:100vw; box-sizing:border-box; padding:0;
       border:0; border-left:1px solid var(--borde); background:var(--superficie); color:var(--texto); }
@@ -66,28 +71,20 @@ import {
     @media (max-width: 560px) { .rej2 { grid-template-columns:1fr; } }
   `],
   template: `
+    <!-- Barra de acciones del encabezado del expediente: «Cambiar estado» es la principal. Las acciones que no son de
+         gobierno (carta, historial) las proyecta el expediente aquí mismo (<ng-content>). Solo se muestra lo que el
+         servidor autoriza (gobierno.permisos); la API vuelve a exigirlo todo. -->
+    <div class="acciones-g" role="group" aria-label="Acciones de la práctica">
+      @if (practica().gobierno?.permisos?.estado) {
+        <button #botonEstado type="button" class="boton boton--primario" [disabled]="destinosDisponibles() === 0"
+                [attr.title]="destinosDisponibles() === 0 ? 'No hay cambios de estado disponibles ahora' : null" (click)="abrirEstado(botonEstado)">Cambiar estado</button>
+      }
+      @if (puedeEditar()) {
+        <button #botonEditar type="button" class="boton" (click)="abrirEditor(botonEditar)">Editar práctica</button>
+      }
+      <ng-content />
+    </div>
     @if (practica().gobierno; as g) {
-      <div class="estado-op">Estado operativo: <strong>{{ g.etiquetaEstadoOperativo }}</strong></div>
-      @if (g.pendientes.length > 0) {
-        <ul class="pendientes aviso" aria-label="Pendientes de la práctica">@for (x of g.pendientes; track x) { <li>{{ x }}</li> }</ul>
-      }
-      @if (g.puedeModificar) {
-        <div class="acciones-g">
-          <button #botonEditar type="button" class="boton" [disabled]="!puedeEditar()" (click)="abrirEditor(botonEditar)">Editar práctica</button>
-          @if (g.permisos?.estado) {
-            <button #botonEstado type="button" class="boton" [disabled]="destinosDisponibles() === 0" (click)="abrirEstado(botonEstado)">Cambiar estado</button>
-          }
-        </div>
-        @if (terminal()) {
-          <p class="pista" style="margin-top:var(--sp-2)">
-            @if (g.permisos?.amplia) { La práctica está en un estado final: puede corregir fechas, periodo, empresa, docente, horas y nota; para cambiar la vacante o la modalidad, retrocédala antes a «Inscrito». }
-            @else { La práctica está en un estado final: sus datos solo los corrige administración. }
-          </p>
-        }
-      } @else {
-        <p class="pista" style="margin-top:var(--sp-2)">Los cambios de la práctica los hacen el docente asignado (fechas y estado), coordinación, analista y administración, siempre con justificación.</p>
-      }
-
       @if (g.puedeModificar) {
       <!-- ── Editor: panel lateral ───────────────────────────────────────── -->
       <dialog #editor class="cajon" aria-labelledby="ed-titulo" (close)="alCerrar()">
@@ -353,7 +350,7 @@ export class PracticaGobiernoComponent {
     this.f.update((f) => ({ ...f, [clave]: valor ?? '' }));
   }
 
-  async abrirEditor(origen: HTMLElement): Promise<void> {
+  async abrirEditor(origen: HTMLElement | null): Promise<void> {
     this.origenFoco = origen;
     const base = formularioDesdePractica(this.practica());
     this.original.set(base); this.f.set({ ...base }); this.justificacion.set(''); this.intento.set(false);
@@ -373,9 +370,14 @@ export class PracticaGobiernoComponent {
   }
   cerrarEditor(): void { const el = this.editor()?.nativeElement; if (el?.open) el.close(); }
 
-  abrirEstado(origen: HTMLElement): void {
+  /**
+   * Abre el cambio de estado. `preferido` preselecciona un destino (p. ej. «cerrado» desde el bloque de cierre); si
+   * solo es posible como cierre excepcional, el diálogo pide la confirmación explícita y la justificación de siempre.
+   */
+  abrirEstado(origen: HTMLElement | null, preferido?: EstadoOperativo): void {
     this.origenFoco = origen;
-    this.destino.set(this.destinosVisibles().find((d) => d.disponible)?.estado ?? null);
+    const elegido = preferido ? this.destinosVisibles().find((d) => d.estado === preferido && this.seleccionable(d)) : undefined;
+    this.destino.set(elegido?.estado ?? this.destinosVisibles().find((d) => d.disponible)?.estado ?? null);
     this.excepcional.set(false);
     this.justificacionEstado.set('');
     const el = this.dialogoEstado()?.nativeElement;

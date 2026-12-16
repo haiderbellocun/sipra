@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { MATRICULAS_ESCENARIOS } from '../../persistence/postgres/seeds/escenarios-practicas.datos';
 import {
   MatriculaSinu, MensajeNotificacion, NotificacionPort, ResultadoEnvio, ResultadoRues,
   AsignacionDocenteSinu, RuesPort, SinuPort,
@@ -115,8 +116,15 @@ export class SinuSimuladoAdapter implements SinuPort {
     return this.matriculas.filter((m) => m.periodoAcademico === periodoAcademico);
   }
 
+  /**
+   * Además de las tres matrículas base, las de los 20 estudiantes SINTÉTICOS de los escenarios funcionales (E01–E20):
+   * la carta de presentación exige la matrícula. Solo por documento: no entran en el listado por periodo ni en las
+   * asignaciones de docentes que sincroniza el SGP.
+   */
   async buscarPorDocumento(documento: string): Promise<MatriculaSinu | null> {
-    return this.matriculas.find((m) => m.documentoEstudiante === documento) ?? null;
+    return this.matriculas.find((m) => m.documentoEstudiante === documento)
+      ?? MATRICULAS_ESCENARIOS.find((m) => m.documentoEstudiante === documento)
+      ?? null;
   }
 
   /**

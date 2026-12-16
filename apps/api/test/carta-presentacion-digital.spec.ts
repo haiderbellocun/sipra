@@ -192,7 +192,7 @@ function montar(o: { practicas?: Partial<DatosPractica>[]; ventana?: boolean; li
         filas.set(id, { ...c, estado: 'anulada', motivoAnulacion: motivo, anuladaEn: ahora }); return Promise.resolve(true);
       },
     } as never,
-    { listar: () => Promise.resolve(practicas) } as never,
+    { listar: () => Promise.resolve(practicas), buscarPorId: (id: string) => Promise.resolve(practicas.find((p) => p.id === id) ?? null) } as never,
     { buscarPorCodigo: (c: string) => Promise.resolve(c === '2026-2' ? { codigo: '2026-2', ventanaAbierta: () => o.ventana ?? true, cronograma: () => ({ limiteRegistro: o.limiteRegistro === undefined ? new Date('2099-03-31T00:00:00.000Z') : o.limiteRegistro }), modalidadHabilitada: (m: string) => m !== String(ModalidadPractica.ESTADO_JOVEN) } : null) } as never,
     {
       buscarPorId: (id: string) => Promise.resolve(id === 'est-1' ? estudiante : null),
@@ -363,10 +363,10 @@ describe('Carta · emisión inmutable, versionado y verificación', () => {
 });
 
 describe('Carta · permisos y alcance', () => {
-  it.each([Rol.ADMINISTRADOR, Rol.DIRECTOR, Rol.EMPRESA, Rol.EXTENSION])('%s NO emite (403)', async (rol) => {
+  it.each([Rol.DIRECTOR, Rol.EMPRESA, Rol.EXTENSION])('%s NO emite (403)', async (rol) => {
     await expect(montar().caso.generar({ ...generica, estudianteDocumento: '1000000001' }, actorDe(rol))).rejects.toBeInstanceOf(ForbiddenException);
   });
-  it.each([Rol.COORDINADOR, Rol.ANALISTA, Rol.AUXILIAR])('%s emite para un estudiante de su alcance (por documento)', async (rol) => {
+  it.each([Rol.COORDINADOR, Rol.ANALISTA, Rol.AUXILIAR, Rol.ADMINISTRADOR])('%s emite para un estudiante de su alcance (por documento)', async (rol) => {
     await expect(montar().caso.generar({ ...generica, estudianteDocumento: '1000000001' }, actorDe(rol))).resolves.toMatchObject({ estado: 'vigente' });
   });
   it('coordinación restringida a otra escuela: 403; docente: solo su escuela o sus asignados', async () => {
@@ -380,7 +380,29 @@ describe('Carta · permisos y alcance', () => {
     await expect(m.caso.pdf(r.id, actorDe(Rol.ESTUDIANTE, { id: 'otro' }))).rejects.toBeInstanceOf(NotFoundException);
     expect(await m.caso.listar({}, actorDe(Rol.ESTUDIANTE, { id: 'otro' }))).toEqual([]);
   });
-  it('administración consulta (lectura) pero no anula; dirección no entra a cartas (matriz G1)', async () => {
+  it('administración (institucional) previsualiza, emite, descarga el PDF, consulta y ve la vigencia; dirección no entra (G1)', async () => {
+    const m = montar();
+    const admin = actorDe(Rol.ADMINISTRADOR);
+    const solicitud = { ...generica, estudianteDocumento: '1000000001' };
+    await expect(m.caso.previsualizar(solicitud, admin)).resolves.toBeDefined();
+    const emitida = await m.caso.generar(solicitud, admin);
+    expect(emitida).toMatchObject({ estado: 'vigente', vigencia: 'vigente' });
+    const pdf = await m.caso.pdf(emitida.id, admin);
+    expect(pdf.contenido.length).toBeGreaterThan(0);
+    expect(m.auditoria.some((x) => x.accion === AccionAuditada.CARTA_PRESENTACION_GENERADA && x.actorRol === Rol.ADMINISTRADOR)).toBe(true);
+    expect((await m.caso.listar({}, admin)).map((c) => c.id)).toContain(emitida.id);
+  });
+  it('desde el expediente: el personal abre la carta con la práctica, sin la cédula; fuera de alcance responde 404', async () => {
+    const m = montar({ practicas: [{ id: 'pra-1', escuelaId: 'ESC-NEG' }] });
+    const desdePractica = { periodoAcademico: '2026-2', practicaId: 'pra-1', destinatario: 'generica' as const };
+    const v = await m.caso.previsualizar(desdePractica, actorDe(Rol.ADMINISTRADOR));
+    expect(v.estudiante?.nombre).toBeTruthy();
+    await expect(m.caso.previsualizar(desdePractica, actorDe(Rol.COORDINADOR))).resolves.toBeDefined();
+    await expect(m.caso.previsualizar(desdePractica, actorDe(Rol.TUTOR, { id: 'otro-docente', escuelas: ['ESC-ING'] }))).rejects.toBeInstanceOf(NotFoundException);
+    await expect(m.caso.previsualizar({ ...desdePractica, practicaId: 'no-existe' }, actorDe(Rol.ADMINISTRADOR))).rejects.toBeInstanceOf(NotFoundException);
+    await expect(m.caso.previsualizar({ periodoAcademico: '2026-2' }, actorDe(Rol.ADMINISTRADOR))).rejects.toThrow(/documento del estudiante/);
+  });
+  it('administración NO anula (la anulación sigue en coordinación y analista); dirección no entra a cartas (matriz G1)', async () => {
     const m = montar();
     const r = await m.caso.generar(generica, estudiante);
     expect(await m.caso.listar({}, actorDe(Rol.ADMINISTRADOR))).toHaveLength(1);

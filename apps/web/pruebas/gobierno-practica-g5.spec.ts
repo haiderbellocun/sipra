@@ -92,14 +92,18 @@ describe('G5 · componente de gobierno', () => {
     assert.match(plantilla, /<dialog #editor class="cajon"/);
     assert.match(plantilla, /<dialog #estado class="confirmar"/);
   });
-  it('los botones solo existen con gobierno.puedeModificar (lo proyecta el servidor según el perfil)', () => {
-    const i = plantilla.indexOf('@if (g.puedeModificar)');
-    assert.ok(i > 0 && plantilla.indexOf('Editar práctica') > i && plantilla.indexOf('Cambiar estado') > i);
-    assert.match(plantilla, /@if \(g\.permisos\?\.estado\) \{\s*<button #botonEstado/);
-    assert.match(plantilla, /los hacen el docente asignado \(fechas y estado\), coordinación, analista y administración/);
-    // Los diálogos tampoco se renderizan para quien no modifica.
-    const j = plantilla.lastIndexOf('@if (g.puedeModificar)');
-    assert.ok(j > i && plantilla.indexOf('<dialog #editor') > j && plantilla.indexOf('<dialog #estado') > j);
+  it('barra de acciones: «Cambiar estado» (principal) y «Editar práctica» solo con el permiso que proyecta el servidor', () => {
+    assert.match(plantilla, /@if \(practica\(\)\.gobierno\?\.permisos\?\.estado\) \{\s*<button #botonEstado type="button" class="boton boton--primario"/);
+    assert.match(plantilla, /@if \(puedeEditar\(\)\) \{\s*<button #botonEditar/);
+    assert.ok(plantilla.indexOf('Cambiar estado') < plantilla.indexOf('Editar práctica'), 'Cambiar estado va primero');
+    assert.match(plantilla, /<ng-content \/>/);
+    // Los diálogos no se renderizan para quien no modifica.
+    const j = plantilla.indexOf('@if (g.puedeModificar)');
+    assert.ok(j > 0 && plantilla.indexOf('<dialog #editor') > j && plantilla.indexOf('<dialog #estado') > j);
+  });
+  it('abrirEstado admite un destino preferido (cierre excepcional desde el bloque de cierre) sin saltarse la confirmación', () => {
+    assert.match(comp, /abrirEstado\(origen: HTMLElement \| null, preferido\?: EstadoOperativo\): void/);
+    assert.match(comp, /d\.estado === preferido && this\.seleccionable\(d\)/);
   });
   it('Guardar deshabilitado sin cambios o con problemas; resumen de cambios visible', () => {
     assert.match(plantilla, /\[disabled\]="!puedeGuardar\(\) \|\| guardando\(\)"/);
@@ -133,9 +137,10 @@ describe('G5 · componente de gobierno', () => {
     assert.match(api, /\/practicas\/\$\{id\}\/estado-operativo/);
     assert.match(comp, /actualizadaEn: this\.practica\(\)\.gobierno\?\.actualizadaEn/);
   });
-  it('el expediente ya no tiene el editor de vacante ni los botones técnicos de transición', () => {
+  it('el expediente ya no tiene el editor de vacante ni los botones técnicos de transición; una sola instancia del gobierno', () => {
     assert.doesNotMatch(exp, /guardarVacante|puedeEditarVacante|transicionarPractica|transicionesPosibles/);
-    assert.match(plantillaExp, /<sipra-practica-gobierno \[practica\]="p" \(actualizada\)="recargar\(\)" \/>/);
+    assert.equal((plantillaExp.match(/<sipra-practica-gobierno /g) ?? []).length, 1);
+    assert.match(plantillaExp, /<sipra-practica-gobierno \[practica\]="p" \(actualizada\)="recargar\(\)">/);
   });
 });
 
@@ -156,10 +161,9 @@ describe('Historial de la práctica (solo lectura)', () => {
     assert.match(plantillaHist, /@if \(c\.datoPersonal\) \{\s*<td colspan="2" class="personal">Dato personal modificado \(el valor no se registra\)<\/td>/);
     assert.match(plantillaHist, /<strong>Motivo:<\/strong> \{\{ e\.motivo \}\}/);
   });
-  it('el expediente ofrece la pestaña «Historial» a internos y al docente asignado; nunca a estudiante ni empresa', () => {
-    assert.match(plantillaExp, /@if \(puedeVerHistorial\(\)\) \{\s*<button type="button" role="tab"[^>]*>Historial<\/button>/);
-    assert.match(exp, /tieneRol\(\['coordinador', 'analista', 'director', 'administrador'\], rol\)/);
-    assert.match(exp, /rol === 'tutor' && this\.practica\(\)\?\.tutorId === this\.sesion\.sesion\(\)\?\.id/);
+  it('el expediente ofrece la pestaña «Historial» según lo que proyecta el servidor (p.acciones.historial)', () => {
+    assert.match(plantillaExp, /@if \(p\.acciones\.historial\) \{\s*<button type="button" role="tab"[^>]*>Historial<\/button>/);
+    assert.match(plantillaExp, /@if \(pestana\(\) === 'historial' && p\.acciones\.historial\)/);
     assert.match(plantillaExp, /<sipra-practica-historial \[practicaId\]="p\.id" \[version\]="p\.gobierno\?\.actualizadaEn" \/>/);
   });
 });

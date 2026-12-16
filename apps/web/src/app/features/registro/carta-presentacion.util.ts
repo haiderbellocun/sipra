@@ -7,7 +7,8 @@ import { Carta, EstadoCarta, ResponsableArlCarta, Rol, SolicitudCarta } from '@c
 
 /** Emiten: estudiante (la suya), docente facilitador, auxiliar, coordinación y analista. Administración solo consulta; dirección no entra (G1). */
 export function puedeEmitirCarta(rol: Rol | null): boolean {
-  return rol === 'estudiante' || rol === 'tutor' || rol === 'auxiliar' || rol === 'coordinador' || rol === 'analista';
+  // 0.69.0: administración también emite (alcance institucional). La anulación sigue en coordinación y analista.
+  return rol === 'estudiante' || rol === 'tutor' || rol === 'auxiliar' || rol === 'coordinador' || rol === 'analista' || rol === 'administrador';
 }
 
 export const TEXTO_CONFIRMACION = 'Se generará una carta institucional con estos datos. Una vez emitida quedará registrada en el historial.';

@@ -389,3 +389,29 @@ describe('Historial de la práctica: proyección de solo lectura de la auditorí
     expect(metodos).toEqual(['historial']);
   });
 });
+
+describe('Acciones de la interfaz (0.69.0): las proyecta el servidor con la misma matriz', () => {
+  it('administración: cambiar estado, editar, carta e historial; con la práctica terminada sigue editando (edición amplia)', async () => {
+    const { caso } = montar({ estado: EstadoPractica.CERTIFICADA, nota: 4, cerradaEn: dia('2026-11-30') });
+    const p = await caso.obtener('practica-1', admin);
+    expect(p.acciones).toEqual({ cambiarEstado: true, editar: true, carta: true, historial: true });
+    expect(p).toMatchObject({ estadoOperativo: 'cerrado', etiquetaEstadoOperativo: 'Cerrado' });
+  });
+  it('docente asignado: estado, fechas, carta e historial; en una práctica terminada ya no edita; el no asignado no tiene acciones de gobierno', async () => {
+    const activa = montar({ estado: EstadoPractica.ACTIVA });
+    expect((await activa.caso.obtener('practica-1', docenteAsignado)).acciones).toEqual({ cambiarEstado: true, editar: true, carta: true, historial: true });
+    expect((await activa.caso.obtener('practica-1', otroDocente)).acciones).toEqual({ cambiarEstado: false, editar: false, carta: true, historial: false });
+    const cerrada = montar({ estado: EstadoPractica.REPROBADA, nota: 2, cerradaEn: dia('2026-11-30') });
+    expect((await cerrada.caso.obtener('practica-1', docenteAsignado)).acciones.editar).toBe(false);
+  });
+  it('dirección: solo historial (sin gobierno ni cartas); estudiante: solo su carta', async () => {
+    const { caso } = montar();
+    expect((await caso.obtener('practica-1', actorDe(Rol.DIRECTOR))).acciones).toEqual({ cambiarEstado: false, editar: false, carta: false, historial: true });
+    const est = actorDe(Rol.ESTUDIANTE, { id: 'estudiante-1' });
+    expect((await caso.obtener('practica-1', est)).acciones).toEqual({ cambiarEstado: false, editar: false, carta: true, historial: false });
+  });
+  it('el estado operativo diferencia la etapa documental: «En validación» se presenta como «Inscrito»', async () => {
+    const { caso } = montar({ estado: EstadoPractica.EN_VALIDACION });
+    expect(await caso.obtener('practica-1', admin)).toMatchObject({ estado: EstadoPractica.EN_VALIDACION, estadoOperativo: 'inscrito', etiquetaEstadoOperativo: 'Inscrito' });
+  });
+});

@@ -1,6 +1,6 @@
 import { tieneRol } from '@core/auth/roles';
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Injector, OnInit, afterNextRender, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Injector, OnInit, afterNextRender, computed, inject, input, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -28,6 +28,7 @@ import { guiaDocumento, lineaVersionAnterior } from './guia-documento';
 import { textoBandera } from './banderas';
 import { ExpedienteSenalComponent } from './expediente-senal.component';
 import { PracticaGobiernoComponent } from './practica-gobierno.component';
+import { detalleEstado, tonoEstadoOperativo } from './estado-practica.util';
 import { PracticaHistorialComponent } from './practica-historial.component';
 
 type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
@@ -61,6 +62,16 @@ type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
     .cabecera .meta { margin: 0; font-size: 13px; line-height: 20px; color: var(--text-secondary); }
     .sin-docente { color: var(--aviso-x); font-weight: 600; }
     .estado-prin { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+    /* Estado de la práctica (operativo) y barra de acciones, visibles sin abrir pestañas (0.69.0). */
+    .estado-actual { display: grid; gap: 2px; }
+    .estado-actual .k { font: 600 11px/14px var(--fuente); letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
+    .estado-actual .sec { font-size: 12px; line-height: 16px; color: var(--text-secondary); }
+    .barra-acciones { display: flex; gap: 8px 16px; align-items: center; justify-content: flex-end; flex-wrap: wrap; padding: 12px 0 0; }
+    .datos-adm { display: flex; gap: 8px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
+    .datos-adm h2 { margin: 0; }
+    .pendientes { margin: 12px 0 0; padding-left: 1.1rem; font-size: 13px; }
+    .grupo-cierre { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); margin-top: 4px; }
+    .acciones-cierre { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
     .nota { font-size: 13px; color: var(--text-secondary); } .nota b { font: 600 16px/1 var(--fuente-mono); color: var(--text-primary); }
     .nota.ok b { color: var(--ok-x); } .nota.mal b { color: var(--peligro-x); }
 
@@ -143,6 +154,8 @@ type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
     @media (width < 700px) {
       .cabecera h1 { font-size: 22px; line-height: 28px; }
       .condiciones > div { grid-template-columns: 90px 1fr; }
+      .barra-acciones { justify-content: stretch; }
+      .barra-acciones .boton { flex: 1 1 calc(50% - 8px); justify-content: center; }
     }
     .chat { display:flex; flex-direction:column; gap:var(--sp-2); max-height:60vh; overflow:auto; padding:var(--sp-1); }
     .msg { max-width:min(100%,60ch); border:1px solid var(--borde); border-radius:var(--r-md); padding:var(--sp-2) var(--sp-3); font-size:var(--sm, var(--fs-sm)); background:var(--superficie); }
@@ -170,17 +183,36 @@ type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
       <nav class="migas" aria-label="Ruta"><a routerLink="/practicas">← Prácticas</a><span aria-hidden="true">/</span><span aria-current="page">Expediente</span></nav>
       <header class="cabecera">
         <div>
-          <p class="kicker">Expediente <span class="cod">· FUR n.º {{ p.numeroFur ?? '—' }} · {{ p.periodoAcademico }} · {{ p.estadoSgp }}</span></p>
+          <p class="kicker">Expediente <span class="cod">· FUR n.º {{ p.numeroFur ?? '—' }} · {{ p.periodoAcademico }}</span></p>
           <h1>{{ p.estudianteNombre }}</h1>
           <p class="meta">{{ p.modalidad | etiqueta }} · {{ p.ciclo | etiqueta }} · <span class="cod">{{ p.programaId }}</span>@if (p.empresaRazonSocial) { · {{ p.empresaRazonSocial }} }
             @if (p.tutorNombre) { · docente {{ p.tutorNombre }} } @else if (veDocente()) { · <span class="sin-docente">sin docente asignado</span> }</p>
         </div>
         <div class="estado-prin">
-          <sipra-senal-estado [valor]="p.estado" />
+          <div class="estado-actual">
+            <span class="k">Estado de la práctica</span>
+            <sipra-senal-estado [tono]="tonoOperativo(p.estadoOperativo)" [texto]="p.etiquetaEstadoOperativo" />
+            @if (detalle(p.estado); as d) { <span class="sec">{{ d.etiqueta }}: {{ d.valor }}</span> }
+          </div>
           @if (sesion.esInterno()) { <sipra-senal-estado [valor]="p.senal" /> }
           @if (p.nota !== null) { <span class="nota" [class.ok]="p.nota >= 3" [class.mal]="p.nota < 3">Nota <b>{{ p.nota | number: '1.1-1' }}</b></span> }
         </div>
       </header>
+
+      <!-- Acciones de la práctica: una sola instancia del gobierno (diálogos de estado y edición), con la carta y el
+           historial al lado. Solo lo que el servidor autoriza (p.acciones / gobierno.permisos). -->
+      @if (hayAcciones()) {
+        <div class="barra-acciones">
+          <sipra-practica-gobierno [practica]="p" (actualizada)="recargar()">
+            @if (p.acciones.carta && !esEstudiante()) {
+              <a class="boton" routerLink="/registro" [queryParams]="{ practica: p.id, periodo: p.periodoAcademico }">Carta de presentación</a>
+            }
+            @if (p.acciones.historial) {
+              <button type="button" class="boton" (click)="verHistorial()">Ver historial</button>
+            }
+          </sipra-practica-gobierno>
+        </div>
+      }
 
       @for (t of pendientesCorreccion(); track t) {
         <div class="atencion" role="status">
@@ -204,11 +236,20 @@ type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
               @if (!p.arlVerificada && solicitaArl()) { <a routerLink="/arl">Solicitar la ARL a la CUN →</a> }</dd></div>
             @if (cierre(); as c) {
               <div><dt>Cierre del proceso</dt><dd>
-                <ul><li [class.si]="c.documentosAprobados">{{ c.documentosAprobados ? '✓' : '○' }} 100 % aprobado</li>
-                  <li [class.si]="c.calificacion">{{ c.calificacion ? '✓' : '○' }} Calificación docente</li>
-                  <li class="opcional" [class.si]="c.evaluaTuProceso">{{ c.evaluaTuProceso ? '✓' : '·' }} Evalúa tu proceso <span class="ver">(opcional)</span></li></ul>
+                <span class="grupo-cierre">Requisitos de cierre</span>
+                <ul aria-label="Requisitos de cierre"><li [class.si]="c.documentosAprobados">{{ c.documentosAprobados ? '✓' : '○' }} Documentación aprobada</li>
+                  <li [class.si]="c.calificacion">{{ c.calificacion ? '✓' : '○' }} Calificación docente</li></ul>
+                <span class="grupo-cierre">Opcional</span>
+                <ul aria-label="Opcional: no bloquea el cierre"><li class="opcional" [class.si]="c.evaluaTuProceso">{{ c.evaluaTuProceso ? '✓' : '○' }} Evaluación del proceso por el estudiante</li></ul>
                 @if (c.cerradaEn) { <span class="ver">Cerrado el {{ c.cerradaEn | date: 'd MMM y' }}</span> }
-                @else if (c.puedeCerrar && puedeCalificar()) { <button type="button" class="boton compacto boton--primario" (click)="cerrar()" [disabled]="guardando()">Cerrar proceso</button> }
+                @else {
+                  <div class="acciones-cierre">
+                    @if (c.puedeCerrar && puedeCalificar()) { <button type="button" class="boton compacto boton--primario" (click)="cerrar()" [disabled]="guardando()">Cerrar práctica</button> }
+                    @else if (cierreExcepcionalDisponible()) {
+                      <button #botonExcepcional type="button" class="boton compacto boton--peligro" (click)="abrirCierreExcepcional(botonExcepcional)">Cierre excepcional</button>
+                    }
+                  </div>
+                }
               </dd></div>
             }
           </dl>
@@ -224,7 +265,7 @@ type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
           <button type="button" role="tab" [class.activa]="pestana() === 'bitacora'" [attr.aria-selected]="pestana() === 'bitacora'" (click)="pestana.set('bitacora')">Bitácora ({{ bitacora().length }})</button>
         }
         <button type="button" role="tab" [class.activa]="pestana() === 'datos'" [attr.aria-selected]="pestana() === 'datos'" (click)="pestana.set('datos')">Datos de la práctica</button>
-        @if (puedeVerHistorial()) {
+        @if (p.acciones.historial) {
           <button type="button" role="tab" [class.activa]="pestana() === 'historial'" [attr.aria-selected]="pestana() === 'historial'" (click)="pestana.set('historial')">Historial</button>
         }
       </div>
@@ -457,6 +498,24 @@ type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
 
       <!-- ── Datos de la práctica ───────────────────────────────────────── -->
       @if (pestana() === 'datos') {
+        <div class="datos-adm">
+          <h2>Datos administrativos de la práctica</h2>
+          @if (p.acciones.editar) {
+            <button #botonEditarDatos type="button" class="boton boton--primario" (click)="editar(botonEditarDatos)">Editar datos</button>
+          }
+        </div>
+        @if (p.gobierno?.permisos; as per) {
+          @if (p.acciones.editar) {
+            <p class="pista" style="margin-top:0">
+              @if (per.amplia) { Puede corregir periodo, empresa, docente, horas, nota, fechas, modalidad y datos del FUR. Con el acta de iniciación cargada, la remuneración y el responsable de la ARL se corrigen con la corrección controlada. }
+              @else if (per.datos) { Puede corregir fechas, modalidad y datos del FUR (vacante, remuneración, responsable de la ARL). }
+              @else { Puede corregir las fechas de inicio y finalización. }
+              Todo cambio exige justificación y queda en el historial.
+            </p>
+          } @else if (terminal() && (per.datos || per.fechas)) {
+            <p class="pista" style="margin-top:0">La práctica está en un estado final: sus datos solo los corrige administración.</p>
+          }
+        }
         <div class="columnas">
           <div class="superficie">
             <h2>Organización y vacante</h2>
@@ -487,17 +546,27 @@ type Pestana = 'documentos' | 'bitacora' | 'datos' | 'historial';
               <button type="button" class="boton" [disabled]="!fechaArl() || guardando()" (click)="registrarArl()">Registrar afiliación</button>
             }
             <div [class.separado]="puedeAdministrar() && !p.arlVerificada">
-              @if (p.gobierno) { <sipra-practica-gobierno [practica]="p" (actualizada)="recargar()" /> }
-              @else { <div class="vacio">Los cambios de datos y de estado de la práctica los hacen el docente asignado, coordinación, analista y administración. El cierre ocurre solo cuando concurren las tres condiciones.</div> }
+              @if (p.gobierno; as g) {
+                <p style="margin:0">Estado de la práctica: <strong>{{ g.etiquetaEstadoOperativo }}</strong></p>
+                @if (g.pendientes.length > 0) {
+                  <ul class="pendientes aviso" aria-label="Pendientes de la práctica">@for (x of g.pendientes; track x) { <li>{{ x }}</li> }</ul>
+                }
+                @if (p.acciones.cambiarEstado) {
+                  <button #botonEstadoDatos type="button" class="boton" style="margin-top:var(--sp-3)" (click)="cambiarEstado(botonEstadoDatos)">Cambiar estado</button>
+                }
+              }
+              @if (!p.acciones.cambiarEstado && !p.acciones.editar) {
+                <div class="vacio">Los cambios de la práctica los hacen el docente asignado (fechas y estado), coordinación, analista y administración, siempre con justificación. El cierre ocurre cuando hay documentación aprobada y calificación docente.</div>
+              }
             </div>
           </div>
         </div>
       }
 
       <!-- ── Historial (solo lectura) ───────────────────────────────────── -->
-      @if (pestana() === 'historial' && puedeVerHistorial()) {
+      @if (pestana() === 'historial' && p.acciones.historial) {
         <div class="superficie">
-          <h2>Historial de cambios</h2>
+          <h2 id="historial-titulo" tabindex="-1">Historial de cambios</h2>
           <sipra-practica-historial [practicaId]="p.id" [version]="p.gobierno?.actualizadaEn" />
         </div>
       }
@@ -512,6 +581,13 @@ export class ExpedienteComponent implements OnInit {
   private readonly captura = inject(CapturaGuiadaService);
   private readonly etiqueta = new EtiquetaPipe();
   private readonly injector = inject(Injector);
+  /** Atajo desde el listado (`/practicas/:id?accion=estado|editar|historial`): se atiende una vez, al cargar. */
+  readonly accion = input<string | undefined>(undefined);
+  private accionAtendida = false;
+  /** La única instancia del gobierno (encabezado): el cierre, «Datos» y los atajos abren SUS diálogos. */
+  private readonly gobierno = viewChild(PracticaGobiernoComponent);
+  protected readonly tonoOperativo = tonoEstadoOperativo;
+  protected readonly detalle = detalleEstado;
 
   readonly practica = signal<Practica | null>(null);
   readonly documentos = signal<Documento[]>([]);
@@ -548,15 +624,36 @@ export class ExpedienteComponent implements OnInit {
   /** El avance documental y el docente solo se muestran a quien los recibe del servidor. */
   readonly veAvance = computed(() => tieneRol(['estudiante', 'tutor', 'coordinador', 'analista', 'director', 'administrador'], this.sesion.rol()));
   readonly veDocente = computed(() => !tieneRol(['empresa', 'extension'], this.sesion.rol()));
-  /** Historial: internos; el docente, solo en la práctica que tiene asignada (el servidor lo vuelve a exigir). */
-  readonly puedeVerHistorial = computed(() => {
-    const rol = this.sesion.rol();
-    if (tieneRol(['coordinador', 'analista', 'director', 'administrador'], rol)) return true;
-    return rol === 'tutor' && this.practica()?.tutorId === this.sesion.sesion()?.id;
-  });
   readonly puedeVerBitacora = computed(() => tieneRol(['estudiante', 'tutor', 'coordinador', 'analista', 'director', 'administrador'], this.sesion.rol()));
   readonly puedeEscribir = computed(() => tieneRol(['estudiante', 'tutor', 'coordinador', 'analista', 'administrador'], this.sesion.rol()));
   readonly puedeCalificar = computed(() => tieneRol(['tutor', 'coordinador', 'analista', 'administrador'], this.sesion.rol()));
+  readonly hayAcciones = computed(() => {
+    const a = this.practica()?.acciones;
+    return !!a && (a.cambiarEstado || a.editar || a.historial || (a.carta && !this.esEstudiante()));
+  });
+  /** «Cerrado» bloqueado por el requisito documental pero posible como cierre excepcional (lo decide el servidor). */
+  readonly cierreExcepcionalDisponible = computed(() =>
+    !!this.practica()?.gobierno?.destinos.some((d) => d.estado === 'cerrado' && !d.disponible && d.cierreExcepcionalDisponible));
+
+  editar(origen: HTMLElement | null): void { void this.gobierno()?.abrirEditor(origen); }
+  cambiarEstado(origen: HTMLElement | null): void { this.gobierno()?.abrirEstado(origen); }
+  /** Abre el MISMO diálogo de cambio de estado con «Cerrado» elegido: confirmación explícita y justificación. */
+  abrirCierreExcepcional(origen: HTMLElement): void { this.gobierno()?.abrirEstado(origen, 'cerrado'); }
+  verHistorial(): void {
+    this.pestana.set('historial');
+    afterNextRender(() => document.getElementById('historial-titulo')?.focus(), { injector: this.injector });
+  }
+
+  private atenderAccion(): void {
+    if (this.accionAtendida || !this.practica()) return;
+    this.accionAtendida = true;
+    const a = this.practica()!.acciones;
+    const pedida = this.accion();
+    if (pedida === 'historial' && a.historial) this.verHistorial();
+    else if (pedida === 'estado' && a.cambiarEstado) afterNextRender(() => this.cambiarEstado(null), { injector: this.injector });
+    else if (pedida === 'editar' && a.editar) afterNextRender(() => this.editar(null), { injector: this.injector });
+  }
+
   readonly terminal = computed(() => ['certificada', 'cancelada', 'anulada', 'reprobada'].includes(this.practica()?.estado ?? ''));
   readonly solicitaArl = computed(() => {
     const m = this.practica()?.modalidad ?? '';
@@ -595,7 +692,7 @@ export class ExpedienteComponent implements OnInit {
   });
   readonly zonaBloqueada = computed(() => this.esEstudiante() && !this.puedeCargarTipo(this.tipoSeleccionado()));
 
-  async ngOnInit(): Promise<void> { await this.recargar(); }
+  async ngOnInit(): Promise<void> { await this.recargar(); this.atenderAccion(); }
 
   ultimoDe(tipo: string): Documento | null {
     return this.documentos().filter((d) => d.tipo === tipo).sort((a, b) => b.version - a.version)[0] ?? null;

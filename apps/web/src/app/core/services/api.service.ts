@@ -4,9 +4,9 @@ import { Observable } from 'rxjs';
 import { entorno } from '../../../environments/environment';
 import {
   Carta, CartaPublica, SolicitudCarta, VistaPreviaCarta, VerificacionCarta, CatalogoProceso, ConsolidadoArl, Documento, Empresa, EntradaBitacora, EntradaHistorial, EscribirBitacora, EstadoCierre,
-  EstadoPractica, FilaMatriculaSinu, FiltroPracticas, ModalidadCatalogo, Periodo, Practica, RadicarArl, RegistroFur,
-  ReporteTabla, ResultadoAntidiscriminacion, ResumenSincronizacion, SolicitudArl, TableroCumplimiento, FiltrosCumplimiento,
-  UsuarioAdministrativo, Vacante, VistaEstudianteSinu, VistaPreviaDistribucion, ResultadoDistribucion,
+  EstadoPractica, FiltroPracticas, ModalidadCatalogo, Periodo, Practica, RadicarArl, RegistroFur,
+  ReporteTabla, ResultadoAntidiscriminacion, SolicitudArl, TableroCumplimiento, FiltrosCumplimiento,
+  UsuarioAdministrativo, Vacante, VistaPreviaDistribucion, ResultadoDistribucion,
   CategoriaAyuda, PreguntaFrecuente, Pqrs, RadicarPqrs,
   ComparativaModeloIa, ConfiguracionIa, EstimacionIa, ResumenGastoIa, TarifaIa,
   ConsultaAdresPreparada, FilaBandejaAdres, ResultadoAdres,
@@ -429,19 +429,6 @@ export class ApiService {
 
   eliminarUsuario(id: string): Observable<UsuarioAdministrativo> {
     return this.http.delete<UsuarioAdministrativo>(`${this.base}/usuarios/${id}`);
-  }
-
-  // ── Vistas SINU ────────────────────────────────────────────────────────
-  vistaEstudianteSinu(documento: string): Observable<VistaEstudianteSinu> {
-    return this.http.get<VistaEstudianteSinu>(`${this.base}/vistas/sinu/estudiante`, { params: aParams({ documento }) });
-  }
-
-  matriculasSinu(periodo: string): Observable<FilaMatriculaSinu[]> {
-    return this.http.get<FilaMatriculaSinu[]>(`${this.base}/vistas/sinu/matriculas`, { params: aParams({ periodo }) });
-  }
-
-  sincronizarDocentes(periodoAcademico: string): Observable<ResumenSincronizacion> {
-    return this.http.post<ResumenSincronizacion>(`${this.base}/vistas/sincronizar-docentes`, { periodoAcademico });
   }
 
   // ── Reportes SGP ───────────────────────────────────────────────────────

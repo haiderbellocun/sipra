@@ -119,6 +119,11 @@ export interface Practica {
   cargueEstudiante?: CargueEstudiante;
   /** G5 · solo en el detalle: estado operativo y, para coordinación/analista, destinos posibles. */
   gobierno?: GobiernoPractica;
+  /** Estado operativo institucional (lo proyecta el servidor): Inscrito, En práctica, Anulado, Reprobado, Cerrado. */
+  estadoOperativo: EstadoOperativo;
+  etiquetaEstadoOperativo: string;
+  /** Acciones que el servidor autoriza a quien consulta (la API las vuelve a exigir). */
+  acciones: AccionesPractica;
   fechaInicio: string | null;
   fechaFin: string | null;
   horasRegistradas: number | null;
@@ -173,6 +178,8 @@ export interface DestinoOperativo {
   /** Solo administración: «Cerrado» bloqueado por el requisito documental, posible como cierre excepcional. */
   cierreExcepcionalDisponible?: boolean;
 }
+/** Atajos de la interfaz (listado y encabezado del expediente); no sustituyen la autorización de la API. */
+export interface AccionesPractica { cambiarEstado: boolean; editar: boolean; carta: boolean; historial: boolean }
 /** Qué puede editar quien consulta (lo decide el servidor). */
 export interface PermisosGobierno { estado: boolean; fechas: boolean; datos: boolean; amplia: boolean }
 export interface GobiernoPractica {
@@ -360,30 +367,6 @@ export interface ConsolidadoArl {
 export interface UsuarioAdministrativo {
   id: string; correo: string; nombre: string; documento: string | null; rol: Rol; rolEtiqueta: string;
   permiso: Permiso; escuelas: string[]; activo: boolean; creadoEn: string; ultimoAccesoEn: string | null;
-}
-
-export interface MatriculaSinu {
-  documentoEstudiante: string; nombreEstudiante: string; correoInstitucional: string; programaId: string;
-  programaNombre: string; escuelaId: string; ciclo: string; periodoAcademico: string; asignaturaPractica: string;
-  codigoAsignatura?: string | null; regional?: string | null; telefono?: string | null; semestre?: number | null;
-  pensum?: string | null;
-}
-
-export interface VistaEstudianteSinu {
-  documento: string; matricula: MatriculaSinu | null;
-  usuarioSgp: { id: string; nombre: string; correo: string; programaId: string | null; activo: boolean } | null;
-  practica: { id: string; numeroFur: number | null; periodoAcademico: string; modalidad: string; estado: EstadoPractica;
-    estadoSgp: string; tutorId: string | null; tutorNombre: string | null } | null;
-  correspondencia: { campo: string; sinu: string | null; sgp: string | null; coincide: boolean }[];
-}
-
-export interface FilaMatriculaSinu {
-  matricula: MatriculaSinu; registradaEnSgp: boolean; practicaId: string | null; estadoSgp: string | null; tutorNombre: string | null;
-}
-
-export interface ResumenSincronizacion {
-  periodoAcademico: string; practicasRevisadas: number; asignadas: number; sinCambios: number; docentesCreados: number;
-  sinDocenteEnSinu: { practicaId: string; estudianteDocumento: string | null }[];
 }
 
 export interface ReporteTabla {

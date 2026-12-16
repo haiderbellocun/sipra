@@ -118,13 +118,6 @@ export const rutas: Routes = [
           import('./features/gestion/inventario-s3.component').then((m) => m.EvaluacionDocumentalS3Component),
       },
       {
-        path: 'vistas',
-        title: 'Vistas SINU · SIPRA PRÁCTICAS',
-        canActivate: [rolGuard('coordinador', 'analista', 'administrador', 'auxiliar', 'tutor')],
-        loadComponent: () =>
-          import('./features/vistas/vistas.component').then((m) => m.VistasComponent),
-      },
-      {
         path: 'practicas',
         title: 'Prácticas · SIPRA PRÁCTICAS',
         loadComponent: () =>

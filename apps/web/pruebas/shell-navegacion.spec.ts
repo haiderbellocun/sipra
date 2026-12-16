@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { Rol } from '@core/models/modelos';
@@ -87,6 +87,26 @@ describe('Navegación · grupos, orden y visibilidad por perfil', () => {
     const e = etiquetas('administrador');
     assert.ok(e.includes('Auditoría') && e.includes('Gestión de usuarios') && e.includes('Validación documental'));
     assert.ok(!e.includes('Registrar mi práctica'));
+  });
+  it('administrador: menú esperado exacto, por grupo', () => {
+    assert.deepEqual(navegacionPara('administrador').map((g) => [g.id, g.items.map((i) => i.etiqueta)]), [
+      ['principal', ['Inicio']],
+      ['operacion', ['Prácticas', 'Solicitud de ARL', 'Registro FUR y cartas', 'Cumplimiento']],
+      ['analisis', ['Reportes', 'Costos de IA']],
+      ['validacion', ['Validación documental']],
+      ['gestion', ['Gestión de periodos', 'Gestión de usuarios', 'Evaluación documental S3', 'Auditoría']],
+      ['soporte', ['Ayuda']],
+    ]);
+  });
+  it('sin «Vistas SINU»: ni menú, ni ruta, ni migas, ni componente (SINU se consulta internamente desde la API)', () => {
+    for (const rol of ROLES) assert.ok(!etiquetas(rol).includes('Vistas SINU'), rol);
+    assert.doesNotMatch(rutas, /path: 'vistas'/);
+    assert.doesNotMatch(rutas, /features\/vistas/);
+    assert.doesNotMatch(shell, /Vistas SINU/);
+    assert.ok(!existsSync(join(process.cwd(), 'src', 'app', 'features', 'vistas')));
+    const api = src('core', 'services', 'api.service.ts');
+    assert.doesNotMatch(api, /\/vistas\//);
+    for (const f of ['features/inicio/inicio.component.ts', 'features/ayuda/ayuda.component.ts']) assert.doesNotMatch(src(f), /\/vistas|Vistas SINU/, f);
   });
   it('coordinador y analista: mismas herramientas operativas (G5/G6 se deciden dentro de Prácticas)', () => {
     assert.deepEqual(etiquetas('coordinador'), etiquetas('analista'));

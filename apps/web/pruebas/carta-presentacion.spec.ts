@@ -18,9 +18,16 @@ const rutas = src('app.routes.ts');
 const api = src('core', 'services', 'api.service.ts');
 
 describe('Carta · quién emite y qué se envía', () => {
-  it('emiten estudiante, docente, auxiliar, coordinación y analista; dirección y administración solo consultan', () => {
-    for (const r of ['estudiante', 'tutor', 'auxiliar', 'coordinador', 'analista'] as Rol[]) assert.equal(puedeEmitirCarta(r), true, r);
-    for (const r of ['director', 'administrador', 'empresa', 'extension'] as Rol[]) assert.equal(puedeEmitirCarta(r), false, r);
+  it('emiten estudiante, docente, auxiliar, coordinación, analista y administración (0.69.0); dirección, empresa y extensión no', () => {
+    for (const r of ['estudiante', 'tutor', 'auxiliar', 'coordinador', 'analista', 'administrador'] as Rol[]) assert.equal(puedeEmitirCarta(r), true, r);
+    for (const r of ['director', 'empresa', 'extension'] as Rol[]) assert.equal(puedeEmitirCarta(r), false, r);
+  });
+  it('abierta desde una práctica: lee ?practica y ?periodo, pide por la práctica SIN documento (nunca la cédula en la URL)', () => {
+    assert.match(comp, /const practicaPedida = q\.get\('practica'\);/);
+    assert.match(comp, /const periodoPedido = q\.get\('periodo'\);/);
+    assert.doesNotMatch(comp, /q\.get\('(documento|cedula)'\)/);
+    assert.deepEqual(solicitudDesde('2026-2', { practicaId: 'p1', destinatario: 'generica', modalidad: '' }, ''), { periodoAcademico: '2026-2', destinatario: 'generica', practicaId: 'p1' });
+    assert.match(plantilla, /Carta para la práctica de <strong>\{\{ est\.nombre \}\}<\/strong>/);
   });
   it('la solicitud NO lleva nombre, documento propio, programa, nivel ni nombre de empresa: solo periodo, opción y (personal) documento', () => {
     assert.deepEqual(solicitudDesde('2026C', { practicaId: null, destinatario: 'generica', modalidad: 'monitoria' }, null), { periodoAcademico: '2026C', destinatario: 'generica', modalidad: 'monitoria' });

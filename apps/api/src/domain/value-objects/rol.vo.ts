@@ -189,3 +189,12 @@ export function puedeCorregirFechasPractica(actor: { readonly rol: Rol }): boole
 export function puedeGobernarPracticaAmpliamente(actor: { readonly rol: Rol }): boolean {
   return actor.rol === Rol.ADMINISTRADOR;
 }
+
+/**
+ * Quién EMITE cartas de presentación: estudiante (la suya); docente, auxiliar, coordinación y analista (en su alcance);
+ * administración (institucional, 0.69.0). La anulación es aparte (coordinación y analista).
+ */
+export const ROLES_EMITEN_CARTA: readonly Rol[] = [Rol.ESTUDIANTE, Rol.TUTOR, Rol.AUXILIAR, Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR];
+
+/** Historial de cambios de la práctica (solo lectura): internos; el docente, en la práctica que tiene asignada. */
+export const ROLES_VEN_HISTORIAL_PRACTICA: readonly Rol[] = [Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR, Rol.DIRECTOR, Rol.TUTOR];

@@ -23,18 +23,15 @@ import {
   enmascararDocumento, fechaCalendario, fechaColombia, nivelLegible, nombreArchivoCarta, redactarCarta, vigenciaPorFecha,
 } from '../../../domain/services/carta-presentacion.plantilla';
 import { JUSTIFICACION_MINIMA } from '../../../domain/services/justificacion-decision';
-import { Rol, escuelasDeCoordinacion } from '../../../domain/value-objects/rol.vo';
+import { ROLES_EMITEN_CARTA, Rol, escuelasDeCoordinacion } from '../../../domain/value-objects/rol.vo';
 import { MetricasService } from '../../../infrastructure/observability/metricas.service';
 import { Actor } from './gestionar-practica.use-case';
 import { emitirTokenCarta, normalizarDocumento, verificarTokenCarta } from '../../services/token-carta-publica';
 
-/** Quién EMITE cartas (estudiante, la suya; docente, auxiliar, coordinación y analista, en su alcance). */
-export const ROLES_EMITEN_CARTA: readonly Rol[] = [Rol.ESTUDIANTE, Rol.TUTOR, Rol.AUXILIAR, Rol.COORDINADOR, Rol.ANALISTA];
-/**
- * Quién CONSULTA cartas: los anteriores más administración (lectura, sin emitir). Dirección NO: la matriz G1 la deja
- * fuera de las cartas (gobierno, no operación).
- */
-export const ROLES_CONSULTAN_CARTA: readonly Rol[] = [...ROLES_EMITEN_CARTA, Rol.ADMINISTRADOR];
+/** Quién EMITE cartas: la matriz vive en `rol.vo.ts` (incluye administración desde 0.69.0). */
+export { ROLES_EMITEN_CARTA };
+/** Quién CONSULTA cartas: los mismos que emiten. Dirección NO: la matriz G1 la deja fuera de las cartas (gobierno, no operación). */
+export const ROLES_CONSULTAN_CARTA: readonly Rol[] = [...ROLES_EMITEN_CARTA];
 /** Quién ANULA una carta emitida (con motivo): coordinación y analista. */
 export const ROLES_ANULAN_CARTA: readonly Rol[] = [Rol.COORDINADOR, Rol.ANALISTA];
 
@@ -365,14 +362,18 @@ export class CartaPresentacionUseCase {
 
   private async resolver(solicitud: SolicitudCarta, actor: Actor, ahora: Date): Promise<Resolucion> {
     if (!ROLES_EMITEN_CARTA.includes(actor.rol)) {
-      throw new ForbiddenException('La carta de presentación la expiden el estudiante, el docente facilitador, el auxiliar, coordinación y analista.');
+      throw new ForbiddenException('La carta de presentación la expiden el estudiante, el docente facilitador, el auxiliar, coordinación, analista y administración.');
     }
     const estudiante = actor.rol === Rol.ESTUDIANTE
       ? await this.usuarios.buscarPorId(actor.id)
       : solicitud.estudianteDocumento?.trim()
         ? await this.usuarios.buscarPorDocumento(solicitud.estudianteDocumento.trim())
-        : null;
-    if (actor.rol !== Rol.ESTUDIANTE && !solicitud.estudianteDocumento?.trim()) throw new BadRequestException('Indica el documento del estudiante.');
+        : solicitud.practicaId
+          ? await this.estudianteDeLaPractica(solicitud.practicaId, actor)
+          : null;
+    if (actor.rol !== Rol.ESTUDIANTE && !solicitud.estudianteDocumento?.trim() && !solicitud.practicaId) {
+      throw new BadRequestException('Indica el documento del estudiante.');
+    }
     if (!estudiante || estudiante.rol !== Rol.ESTUDIANTE) throw new NotFoundException('No se encontró el estudiante');
 
     const periodo = await this.periodos.buscarPorCodigo(solicitud.periodoAcademico);
@@ -469,8 +470,19 @@ export class CartaPresentacionUseCase {
   }
 
   /** Alcance del personal: coordinación/analista por escuelas (vacío = institucional), docente por asignación o escuela. */
+  /**
+   * Desde el expediente (0.69.0): el personal abre la carta con la práctica, sin copiar la cédula ni ponerla en la URL.
+   * Una práctica fuera del alcance responde igual que una inexistente; el alcance se vuelve a exigir después.
+   */
+  private async estudianteDeLaPractica(practicaId: string, actor: Actor) {
+    const practica = await this.practicas.buscarPorId(practicaId);
+    const visible = !!practica && (actor.rol === Rol.ADMINISTRADOR || actor.rol === Rol.AUXILIAR || practica.visiblePara(actor));
+    if (!practica || !visible) throw new NotFoundException('No se encontró la práctica');
+    return this.usuarios.buscarPorId(practica.instantanea().estudianteId);
+  }
+
   private enAlcance(actor: Actor, escuelaId: string | null, practicas: Practica[]): boolean {
-    if (actor.rol === Rol.AUXILIAR) return true;
+    if (actor.rol === Rol.AUXILIAR || actor.rol === Rol.ADMINISTRADOR) return true;
     if (practicas.some((p) => p.visiblePara(actor))) return true;
     if (actor.rol === Rol.COORDINADOR || actor.rol === Rol.ANALISTA) {
       const propias = escuelasDeCoordinacion(actor);

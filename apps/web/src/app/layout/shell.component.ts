@@ -284,7 +284,6 @@ export class ShellComponent {
     actas: 'Actas de iniciación',
     'mesa-rut': 'Revisión de RUT',
     'mesa-camara': 'Revisión de Cámara de Comercio',
-    vistas: 'Vistas SINU',
     gestion: 'Gestión',
     practicas: 'Prácticas',
     cumplimiento: 'Cumplimiento normativo',

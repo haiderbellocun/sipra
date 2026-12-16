@@ -27,7 +27,7 @@ import {
   ObligacionesDomainService,
 } from '../../../domain/services/obligaciones.domain-service';
 import {
-  Rol, esCoordinacionOperativa, escuelasDeCoordinacion, Permiso, puedeCambiarEstadoPractica, puedeCorregirFechasPractica, puedeGobernarPracticaAmpliamente,
+  ROLES_EMITEN_CARTA, ROLES_VEN_HISTORIAL_PRACTICA, Rol, esCoordinacionOperativa, escuelasDeCoordinacion, Permiso, puedeCambiarEstadoPractica, puedeCorregirFechasPractica, puedeGobernarPracticaAmpliamente,
   puedeModificarPractica,
 } from '../../../domain/value-objects/rol.vo';
 import { Nit } from '../../../domain/value-objects/nit.vo';
@@ -83,6 +83,31 @@ const GRUPO_CAMPO: Readonly<Record<string, GrupoCampo>> = {
 const SOLO_CON_PRACTICA_ABIERTA: ReadonlySet<string> = new Set<string>([...CAMPOS_VACANTE, 'responsableArl', 'modalidad']);
 /** Datos personales: la auditoría registra QUE cambiaron, nunca el valor (CLAUDE.md: ningún dato personal en auditoría). */
 export const CAMPOS_PERSONALES_PRACTICA: ReadonlySet<string> = new Set(['jefeInmediatoNombre', 'jefeInmediatoCorreo', 'jefeInmediatoTelefono', 'salario']);
+
+/** Permisos de gobierno sobre UNA práctica (matriz en `rol.vo.ts`; el docente, solo si es el asignado). */
+export function permisosGobiernoDe(practica: Practica, actor: Actor): { estado: boolean; fechas: boolean; datos: boolean; amplia: boolean } {
+  const asignado = actor.rol !== Rol.TUTOR || practica.tutorId === actor.id;
+  return {
+    estado: puedeCambiarEstadoPractica(actor) && asignado,
+    fechas: puedeCorregirFechasPractica(actor) && asignado,
+    datos: puedeModificarPractica(actor),
+    amplia: puedeGobernarPracticaAmpliamente(actor),
+  };
+}
+
+/**
+ * Atajos de la interfaz (listado y encabezado del expediente). Derivan de la MISMA matriz que autoriza cada ruta;
+ * la API vuelve a exigir todo. «Editar»: algún grupo editable (con la práctica terminada, solo administración).
+ */
+export function accionesPracticaPara(practica: Practica, actor: Actor): { cambiarEstado: boolean; editar: boolean; carta: boolean; historial: boolean } {
+  const p = permisosGobiernoDe(practica, actor);
+  return {
+    cambiarEstado: p.estado,
+    editar: practica.esTerminal ? p.amplia : p.fechas || p.datos || p.amplia,
+    carta: ROLES_EMITEN_CARTA.includes(actor.rol),
+    historial: ROLES_VEN_HISTORIAL_PRACTICA.includes(actor.rol) && (actor.rol !== Rol.TUTOR || practica.tutorId === actor.id),
+  };
+}
 
 function campoPermitido(grupo: GrupoCampo, actor: Actor): boolean {
   if (grupo === 'fechas') return puedeCorregirFechasPractica(actor);
@@ -542,7 +567,7 @@ export class GestionarPracticaUseCase {
    * Los datos personales aparecen como «modificado», sin valor. No hay operación de edición ni de borrado.
    */
   async historial(id: string, actor: Actor): Promise<EntradaHistorial[]> {
-    if (![Rol.COORDINADOR, Rol.ANALISTA, Rol.ADMINISTRADOR, Rol.DIRECTOR, Rol.TUTOR].includes(actor.rol)) {
+    if (!ROLES_VEN_HISTORIAL_PRACTICA.includes(actor.rol)) {
       throw new ForbiddenException('El historial de cambios es de uso interno');
     }
     const practica = await this.exigirVisible(id, actor);
@@ -613,13 +638,7 @@ export class GestionarPracticaUseCase {
 
   /** Estado operativo para todos; permisos, destinos y pendientes según el perfil (matriz en `rol.vo.ts`). */
   private async gobiernoDe(practica: Practica, actor: Actor): Promise<GobiernoPracticaDto> {
-    const asignado = actor.rol !== Rol.TUTOR || practica.tutorId === actor.id;
-    const permisos = {
-      estado: puedeCambiarEstadoPractica(actor) && asignado,
-      fechas: puedeCorregirFechasPractica(actor) && asignado,
-      datos: puedeModificarPractica(actor),
-      amplia: puedeGobernarPracticaAmpliamente(actor),
-    };
+    const permisos = permisosGobiernoDe(practica, actor);
     const destinos: DestinoOperativoDto[] = [];
     if (permisos.estado) {
       for (const estado of ESTADOS_OPERATIVOS) {
@@ -1011,6 +1030,9 @@ export class GestionarPracticaUseCase {
       nota: datos.nota,
       registradaPor: datos.registradaPor,
       estadoSgp: EQUIVALENCIA_SGP[datos.estado],
+      estadoOperativo: practica.estadoOperativo,
+      etiquetaEstadoOperativo: ETIQUETA_ESTADO_OPERATIVO[practica.estadoOperativo],
+      acciones: accionesPracticaPara(practica, actor),
       avance,
       fechaInicio: datos.fechaInicio?.toISOString() ?? null,
       fechaFin: datos.fechaFin?.toISOString() ?? null,

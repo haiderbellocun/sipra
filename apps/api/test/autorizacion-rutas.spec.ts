@@ -173,6 +173,12 @@ describe('Política de acceso · rutas sensibles', () => {
     expect(ordenados(rolesDe('BitacoraController.estadoCierre'))).toEqual(esperados);
   });
 
+  it('cartas: administración emite y consulta (0.69.0) pero NO anula; la anulación sigue en coordinación y analista', () => {
+    for (const clave of ['CartasController.previsualizar', 'CartasController.generar', 'CartasController.listar', 'CartasController.pdf']) {
+      expect(rolesDe(clave)).toContain(Rol.ADMINISTRADOR);
+    }
+    expect(ordenados(rolesDe('CartasController.anular'))).toEqual([Rol.ANALISTA, Rol.COORDINADOR].sort());
+  });
   it('cartas: extensión y empresa no intervienen', () => {
     for (const clave of ['CartasController.generar', 'CartasController.listar', 'CartasController.pdf']) {
       expect(rolesDe(clave)).not.toContain(Rol.EXTENSION);

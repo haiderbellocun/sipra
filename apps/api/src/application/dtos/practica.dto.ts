@@ -163,6 +163,14 @@ export class DestinoOperativoDto {
 }
 
 /** Qué puede editar quien consulta (lo decide el servidor; la interfaz solo lo refleja). */
+/** Atajos de la interfaz: qué acciones ofrecer a quien consulta. No sustituyen la autorización de cada ruta. */
+export class AccionesPracticaDto {
+  @ApiProperty() cambiarEstado!: boolean;
+  @ApiProperty() editar!: boolean;
+  @ApiProperty() carta!: boolean;
+  @ApiProperty() historial!: boolean;
+}
+
 export class PermisosGobiernoDto {
   @ApiProperty() estado!: boolean;
   @ApiProperty() fechas!: boolean;
@@ -238,6 +246,12 @@ export class PracticaRespuestaDto {
   @ApiProperty() registradaPor!: OrigenRegistro;
   @ApiProperty({ description: 'Equivalente en el SGP: Inscrito, En práctica, Cerrado, Anulado, Reprueba.' })
   estadoSgp!: string;
+  @ApiProperty({ description: 'Estado operativo institucional: inscrito, en_practica, anulado, reprobado, cerrado.' })
+  estadoOperativo!: string;
+  @ApiProperty({ description: 'Etiqueta del estado operativo: Inscrito, En práctica, Anulado, Reprobado, Cerrado.' })
+  etiquetaEstadoOperativo!: string;
+  @ApiProperty({ type: () => AccionesPracticaDto, description: 'Acciones que el servidor autoriza a quien consulta (la API las vuelve a exigir).' })
+  acciones!: AccionesPracticaDto;
   @ApiProperty({ description: 'Porcentajes de cargue y aprobación y detalle por momento.' })
   avance!: AvanceDocumental;
   @ApiPropertyOptional({

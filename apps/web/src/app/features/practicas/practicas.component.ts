@@ -29,6 +29,7 @@ const FILTROS_INICIALES = {
  * Clases propias: evitan los nombres globales de estilos.css (.tabla, .fila, .campo, .pista, .boton…).
  */
 import { DistribucionDocentesComponent } from './distribucion-docentes.component';
+import { detalleEstado, textoAvance, tonoEstadoOperativo } from './estado-practica.util';
 import { puedeDistribuir } from './distribucion-docentes.util';
 
 @Component({
@@ -36,6 +37,7 @@ import { puedeDistribuir } from './distribucion-docentes.util';
   standalone: true,
   imports: [RouterLink, FormsModule, DatePipe, EtiquetaPipe, SenalEstadoComponent, TiraMetricasComponent, CargaSenalComponent, EstadoVacioComponent, DistribucionDocentesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(keydown.escape)': 'cerrarMenu($event)' },
   styles: [`
     :host { display: block; --enlace: var(--signal-default); --peligro: var(--status-critical); }
     :host-context([data-theme="dark"]) { --text-muted: #94aeac; }
@@ -125,16 +127,27 @@ import { puedeDistribuir } from './distribucion-docentes.util';
     .tel .pista-av i { position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--signal-default); border-radius: 2px; }
     .tel .pista-av.ok i { background: var(--status-success); }
     .tel b { font: 500 12px/18px var(--fuente-mono); color: var(--text-primary); }
-    .ir { width: 28px; text-align: right; }
-    .ir a { display: inline-grid; place-items: center; width: 24px; height: 24px; color: var(--text-muted); text-decoration: none; font: 500 14px/1 var(--fuente-mono); transition: transform 160ms var(--ease-out), color 160ms var(--ease-out); }
-    tr:hover .ir a { color: var(--enlace); transform: translateX(2px); }
+    .ir { width: 44px; text-align: right; }
+    .sub .k { color: var(--text-muted); }
+    .sin-exigidos { font-size: 12px; color: var(--text-secondary); }
+    /* Menú de acciones por fila: <details> nativo (teclado y lector de pantalla sin JS propio). */
+    .menu-acc { position: relative; display: inline-block; }
+    .menu-acc > summary { list-style: none; display: inline-grid; place-items: center; width: 36px; height: 36px; border: 1px solid transparent; border-radius: var(--r-sm, 6px);
+      color: var(--text-secondary); cursor: pointer; font: 700 18px/1 var(--fuente); transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out); }
+    .menu-acc > summary::-webkit-details-marker { display: none; }
+    .menu-acc > summary:hover, .menu-acc[open] > summary { color: var(--text-primary); border-color: var(--border-subtle); background: var(--superficie-2, transparent); }
+    .menu-acc > summary:focus-visible { outline: 2px solid var(--signal-active); outline-offset: 2px; }
+    .menu-acc ul { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 220px; margin: 0; padding: 6px; list-style: none; text-align: left;
+      background: var(--superficie, var(--bg-elevated)); border: 1px solid var(--border-subtle); border-radius: var(--r-md, 8px); box-shadow: 0 10px 30px rgb(0 0 0 / .18); }
+    .menu-acc li a { display: block; padding: 9px 10px; border-radius: 6px; color: var(--text-primary); text-decoration: none; font-size: 14px; line-height: 18px; }
+    .menu-acc li a:hover, .menu-acc li a:focus-visible { background: var(--superficie-2, rgb(127 127 127 / .12)); outline: none; }
+    .menu-acc li a.principal { font-weight: 600; }
 
     @keyframes entra { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
     @keyframes abre { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
     @media (prefers-reduced-motion: reduce) {
       .cabecera, .tira, .lista-zona, .panel { animation: none; }
-      .lista tbody tr, .ir a, .ctl, .bt, .accion { transition: none; }
-      tr:hover .ir a { transform: none; }
+      .lista tbody tr, .menu-acc > summary, .ctl, .bt, .accion { transition: none; }
     }
 
     /* Tableta: fuera las columnas secundarias; identidad, estado y avance se conservan. */
@@ -156,7 +169,7 @@ import { puedeDistribuir } from './distribucion-docentes.util';
       .lista .c-docente { display: none; }
       .lista .c-periodo { display: flex; gap: 10px; align-items: baseline; grid-column: 1 / -1; font-size: 12px; }
       .lista .c-periodo .sub { margin: 0; }
-      .lista .ir { grid-column: 2; grid-row: 1; align-self: end; display: none; }
+      .lista .ir { grid-column: 2; grid-row: 2; justify-self: end; width: auto; }
       .lista tbody tr.actual td:first-child, .lista tbody tr:hover td:first-child { box-shadow: none; }
       .lista tbody tr.actual { box-shadow: inset 2px 0 0 var(--signal-active); padding-left: 10px; }
       .tel { grid-template-columns: auto 40px auto auto 40px auto; justify-content: start; column-gap: 8px; }
@@ -298,7 +311,7 @@ import { puedeDistribuir } from './distribucion-docentes.util';
               <th scope="col" class="c-estado">Estado</th>
               <th scope="col" class="c-avance">Cargados / aprobados</th>
               @if (interno) { <th scope="col" class="c-senal">Señal</th> }
-              <th scope="col" class="ir"><span class="sr">Abrir</span></th>
+              <th scope="col" class="ir"><span class="sr">Acciones</span></th>
             </tr>
           </thead>
           <tbody>
@@ -318,11 +331,14 @@ import { puedeDistribuir } from './distribucion-docentes.util';
                 </td>
                 <td class="c-docente">{{ p.tutorNombre ?? (veDocente() ? 'Sin asignación' : '—') }}</td>
                 <td class="c-estado">
-                  <sipra-senal-estado [valor]="p.estado" />
-                  <div class="sub">{{ p.estadoSgp }}</div>
+                  <!-- Estado de la práctica = operativo institucional; el técnico solo como dato secundario, con otro nombre. -->
+                  <sipra-senal-estado [tono]="tonoOperativo(p.estadoOperativo)" [texto]="p.etiquetaEstadoOperativo" />
+                  @if (detalle(p.estado); as d) { <div class="sub"><span class="k">{{ d.etiqueta }}:</span> {{ d.valor }}</div> }
                 </td>
                 <td class="c-avance">
-                  @if (veAvance()) {
+                  @if (veAvance() && p.avance.exigidos === 0) {
+                    <span class="sin-exigidos">{{ avanceTexto(p.avance) }}</span>
+                  } @else if (veAvance()) {
                     <div class="tel">
                       <span class="tel-et">Cargados</span><span class="pista-av" aria-hidden="true"><i [style.--p]="p.avance.porcentajeCargado + '%'"></i></span><b>{{ p.avance.porcentajeCargado }} %</b>
                       <span class="tel-et">Aprobados</span><span class="pista-av ok" aria-hidden="true"><i [style.--p]="p.avance.porcentajeAprobado + '%'"></i></span><b>{{ p.avance.porcentajeAprobado }} %</b>
@@ -339,7 +355,18 @@ import { puedeDistribuir } from './distribucion-docentes.util';
                     }
                   </td>
                 }
-                <td class="ir"><a [routerLink]="['/practicas', p.id]" tabindex="-1" aria-hidden="true">→</a></td>
+                <td class="ir">
+                  <details class="menu-acc">
+                    <summary [attr.aria-label]="'Acciones para la práctica de ' + p.estudianteNombre">⋮</summary>
+                    <ul>
+                      <li><a class="principal" [routerLink]="['/practicas', p.id]">Ver expediente</a></li>
+                      @if (p.acciones.cambiarEstado) { <li><a [routerLink]="['/practicas', p.id]" [queryParams]="{ accion: 'estado' }">Cambiar estado</a></li> }
+                      @if (p.acciones.editar) { <li><a [routerLink]="['/practicas', p.id]" [queryParams]="{ accion: 'editar' }">Editar práctica</a></li> }
+                      @if (p.acciones.carta && !estudiante) { <li><a routerLink="/registro" [queryParams]="{ practica: p.id, periodo: p.periodoAcademico }">Carta de presentación</a></li> }
+                      @if (p.acciones.historial) { <li><a [routerLink]="['/practicas', p.id]" [queryParams]="{ accion: 'historial' }">Ver historial</a></li> }
+                    </ul>
+                  </details>
+                </td>
               </tr>
             }
           </tbody>
@@ -350,6 +377,14 @@ import { puedeDistribuir } from './distribucion-docentes.util';
 })
 export class PracticasComponent implements OnInit {
   readonly sesion = inject(SesionService);
+  protected readonly tonoOperativo = tonoEstadoOperativo;
+  protected readonly detalle = detalleEstado;
+  protected readonly avanceTexto = textoAvance;
+  /** Esc (escuchado en el host) cierra el menú de acciones de la fila donde está el foco y devuelve el foco a su «⋮». */
+  cerrarMenu(evento: Event): void {
+    const menu = (evento.target as Element | null)?.closest<HTMLDetailsElement>('details.menu-acc');
+    if (menu?.open) { menu.open = false; menu.querySelector('summary')?.focus(); }
+  }
   /** El avance documental y el docente solo se muestran a quien los recibe del servidor. */
   readonly veAvance = computed(() => tieneRol(['estudiante', 'tutor', 'coordinador', 'analista', 'director', 'administrador'], this.sesion.rol()));
   readonly esCoordinacionOAdmin = computed(() => tieneRol(['coordinador', 'analista', 'administrador'], this.sesion.rol()));

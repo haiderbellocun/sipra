@@ -1,7 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, ElementRef, OnInit, computed, inject, input, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { SesionService } from '@core/auth/sesion.service';
 import { Carta, Periodo, VistaPreviaCarta } from '@core/models/modelos';
@@ -57,6 +57,10 @@ import {
   `],
   template: `
     @if (emite()) {
+      @if (practicaContexto() && vista()?.estudiante; as est) {
+        <p class="aviso" role="status" data-carta-contexto>Carta para la práctica de <strong>{{ est.nombre }}</strong> · periodo {{ periodo() }}.
+          Estudiante y periodo vienen del expediente: no hace falta escribir el documento.</p>
+      }
       <div class="fila">
         @if (!esEstudiante()) {
           <div class="campo"><label for="c-doc">Documento del estudiante</label>
@@ -177,6 +181,10 @@ export class CartaPresentacionComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly avisos = inject(AvisosService);
   private readonly sesion = inject(SesionService);
+  private readonly ruta = inject(ActivatedRoute);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  /** Práctica desde la que se abrió (expediente o listado); `null` en el uso normal por documento. */
+  readonly practicaContexto = signal<string | null>(null);
   private readonly dialogo = viewChild.required<ElementRef<HTMLDialogElement>>('confirmacion');
   private readonly cancelar = viewChild<ElementRef<HTMLButtonElement>>('cancelar');
   private origen: HTMLElement | null = null;
@@ -195,6 +203,17 @@ export class CartaPresentacionComponent implements OnInit {
   async ngOnInit(): Promise<void> {
     const ps = this.periodos();
     this.periodo.set((ps.find((p) => p.vigente) ?? ps[0])?.codigo ?? ''); // La expedición no depende de ventana.
+    // Desde el expediente o el listado (`?practica=<id>&periodo=<código>`): estudiante y periodo preseleccionados, sin
+    // copiar la cédula ni ponerla en la URL. El servidor resuelve el estudiante por la práctica y exige el alcance.
+    const q = this.ruta.snapshot.queryParamMap;
+    const periodoPedido = q.get('periodo');
+    if (periodoPedido && ps.some((p) => p.codigo === periodoPedido)) this.periodo.set(periodoPedido);
+    const practicaPedida = q.get('practica');
+    if (practicaPedida && this.emite() && !this.esEstudiante()) {
+      this.practicaContexto.set(practicaPedida);
+      await this.consultar(true);
+      this.host.nativeElement.scrollIntoView({ block: 'start' });
+    }
     await this.cargarCartas();
   }
 
@@ -218,10 +237,16 @@ export class CartaPresentacionComponent implements OnInit {
   private async consultar(inicial: boolean): Promise<void> {
     this.cargando.set(true);
     try {
-      let v = await firstValueFrom(this.api.previsualizarCarta(solicitudDesde(this.periodo(), inicial ? { practicaId: null, destinatario: 'generica', modalidad: this.opcion().modalidad } : this.opcion(), this.esEstudiante() ? null : this.documento())));
+      const contexto = inicial ? this.practicaContexto() : null;
+      const opcionInicial: OpcionCarta = contexto
+        ? { practicaId: contexto, destinatario: 'generica', modalidad: '' }
+        : { practicaId: null, destinatario: 'generica', modalidad: this.opcion().modalidad };
+      let v = await firstValueFrom(this.api.previsualizarCarta(solicitudDesde(this.periodo(), inicial ? opcionInicial : this.opcion(), this.esEstudiante() ? null : this.documento())));
+      // Abierta desde una práctica: el documento lo devuelve el servidor (vista del personal); se fija para lo demás.
+      if (contexto && v.estudiante?.documento) this.documento.set(v.estudiante.documento);
       // Con práctica registrada, la opción inicial es la carta de esa práctica (a la organización si está vinculada).
       if (inicial && v.practicas.length > 0) {
-        const p = v.practicas[0];
+        const p = v.practicas.find((x) => x.id === contexto) ?? v.practicas[0];
         this.opcion.set({ practicaId: p.id, destinatario: p.empresa ? 'empresa' : 'generica', modalidad: p.modalidad });
         v = await firstValueFrom(this.api.previsualizarCarta(solicitudDesde(this.periodo(), this.opcion(), this.esEstudiante() ? null : this.documento())));
       } else if (inicial) {

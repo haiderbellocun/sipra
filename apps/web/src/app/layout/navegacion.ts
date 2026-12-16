@@ -57,7 +57,6 @@ export const NAVEGACION: readonly NavGroup[] = [
     id: 'analisis', etiqueta: 'Análisis', items: [
       { ruta: '/reportes', etiqueta: 'Reportes', icono: 'sipra-indicadores', roles: ['administrador', 'director', 'extension', 'coordinador', 'analista', 'auxiliar', 'tutor'] },
       { ruta: '/costos-ia', etiqueta: 'Costos de IA', icono: 'sipra-costos', roles: ['administrador', 'coordinador', 'analista'] },
-      { ruta: '/vistas', etiqueta: 'Vistas SINU', icono: 'sipra-buscar', roles: PERSONAL_PRACTICAS },
     ],
   },
   {

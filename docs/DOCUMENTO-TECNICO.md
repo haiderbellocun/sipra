@@ -355,7 +355,7 @@ al SPE. El resto es operación interna.
 | Ver expedientes de su escuela | — | ✓ | ✓ | ✓ | ✓ | — | ✓ |
 | Ver expedientes de sus practicantes | — | — | — | — | — | ✓ | — |
 | Registrar la práctica (FUR) | ✓ | — | ✓ (administrativo) | — | ✓ | — | — |
-| Emitir carta de presentación digital (PDF con referencia y QR) | ✓ (la suya, sin plazo) | ✓ (su alcance) | ✓ (coordinador y analista, su alcance) | ✓ | consulta | — | — |
+| Emitir carta de presentación digital (PDF con referencia y QR) | ✓ (la suya, sin plazo) | ✓ (su alcance) | ✓ (coordinador y analista, su alcance) | ✓ | ✓ (institucional, 0.69.0; no anula) | — | — |
 | Modificar la práctica registrada (vacante, remuneración, responsable ARL, modalidad; G5) | — | fechas (asignado) | ✓ (coordinador y analista) | — | ✓ + edición amplia (0.68.0) | — | — |
 | Cargar documentos | ✓ | ✓ | ✓ | — | ✓ | — | — |
 | Decidir sobre documentos | — | ✓ | ✓ | solo `certificado_eps` | ✓ | — | — |
@@ -3784,6 +3784,145 @@ layout). Remedio: detener `npm run dev:web`, volver a iniciarlo y recargar sin c
 | Empresa | `camila.restrepo@logisticasandinas.com.co` | Solo sus practicantes |
 | Extensión | `extension.bolsa@cun.edu.co` | Bolsa de empleo y reportes |
 
+### 12.2 Escenarios funcionales sintéticos (E01–E20, solo `dev`)
+
+Veinte estudiantes SINTÉTICOS, cada uno con una práctica en una situación del proceso, para validar la aplicación con
+usuarios en `dev` (local o el desplegado en GCP). No reemplazan ni tocan las semillas base (§12.1).
+
+```bash
+# Local (base de desarrollo) — o contra la base de dev en GCP a través del Cloud SQL Auth Proxy en 127.0.0.1
+SIPRA_AMBIENTE=dev npm run seed:escenarios --workspace=@sipra/api -- crear --base sipra_dev
+SIPRA_AMBIENTE=dev npm run seed:escenarios --workspace=@sipra/api -- verificar --base sipra_dev
+# Solo si los escenarios se sembraron con la versión anterior (PDF genéricos): reemplaza sus archivos
+SIPRA_AMBIENTE=dev npm run seed:escenarios --workspace=@sipra/api -- actualizar-documentos --base sipra_dev
+```
+
+- **Código.** `seeds/escenarios-practicas.datos.ts` (quiénes y qué situación), `escenarios-practicas.construccion.ts`
+  (construcción con el dominio), `escenarios-practicas.verificacion.ts` (guardas y comprobaciones) y la herramienta
+  `sembrar-escenarios-practicas.ts`. Documentos: `documentos-sinteticos.ts` (generador reutilizable) y
+  `escenarios-practicas.documentos.ts` (qué documento lleva cada versión). Pruebas: `test/escenarios-practicas.spec.ts` y
+  `test/documentos-sinteticos.spec.ts`.
+- **Con el dominio, no con SQL a mano.** La práctica nace `inscrita` y llega a su estado por `Practica.transicionarA`
+  (compuerta ARL y responsable de la ARL incluidos), `calificar` y `cerrar`. Antes se validan la modalidad ofertada,
+  las fechas hábiles dentro del periodo (`validarFechasDePractica`) y la duración (`RequisitosDomainService`). Los
+  documentos siguen el ciclo de `Documento` (análisis → revisión → `aprobar`/`devolver`/`marcarIlegible`). EPS y acta
+  se registran con `ValidacionEps`/`ValidacionActa`, y la comparación del acta la calcula `recalcularComparacion`.
+  Las obligaciones salen de `ObligacionesDomainService`. Se persiste con los mappers reales, con INSERT estricto.
+- **Guardas.**
+  - `SIPRA_AMBIENTE` exactamente `dev`, sin valor por defecto: qa, pre y prod se rechazan.
+  - `--base` igual a `current_database()` y sin nombre de otro ambiente.
+  - Conexión local (o Cloud SQL Auth Proxy) o socket de Cloud SQL.
+  - Se aborta si algún usuario ajeno usa un correo o documento de los escenarios.
+- **Idempotente.**
+  - IDs fijos y reconocibles `00000000-0000-4000-8e5c-TTNN…` (TT tipo, NN escenario). No chocan con `…-8000-…`
+    (semillas base), `…-9xxx-…` (carga) ni `5eed1000-…` (reportes).
+  - Un escenario cuya práctica ya existe no se toca; cada escenario va en su propia transacción.
+  - No borra nada (tampoco los tres estudiantes base) y no escribe auditoría: es carga de datos, como `ejecutar-semillas.ts`.
+- **Sin PII real.**
+  - Correos `prueba.estudianteNN@estudiante.cun.edu.co`, nombres «Estudiante Sintético Escenario ENN».
+  - Documentos del rango reservado `199900NN7D` con dígito de verificación NUIP válido (`Pdf417DomainService.verificarNumero`).
+  - Un PDF institucional SINTÉTICO por versión (ver «Documentos de capacitación» más abajo), guardado con el puerto de
+    almacenamiento configurado (local o el bucket GCS de dev): «Ver documento» funciona con los visores actuales.
+  - La salida solo muestra códigos, conteos e IDs.
+- **Docentes.**
+  - Se reparten entre los `tutor` activos con alcance sobre la escuela del programa, al de menor carga.
+  - Si ninguno cubre la escuela, va al de menor carga en general y la verificación lo avisa.
+- **Programas.** Los del catálogo de matrícula disponible en dev (SINU simulado):
+  - `ADM-PRO` (profesional, `ESC-NEG`);
+  - `SIS-TGO` (tecnólogo, `ESC-ING`);
+  - `COM-TEC` (técnico, `ESC-COM`).
+  - `ESC-SOC` no tiene programa en ese catálogo: no se inventa uno.
+  - El SINU simulado responde por documento a las 20 matrículas sintéticas, porque la carta las exige. No entran en
+    el listado por periodo ni en la sincronización de docentes.
+- **Periodos.** Los sembrados: 2026B, 2026C, 2026D, 26V05, 26V06, 26P05 y 26P06. Si falta alguno, la herramienta
+  aborta y no crea periodos.
+- **`verificar`** comprueba:
+  - 20 estudiantes y 20 prácticas, rol estudiante, activos;
+  - correos y documentos únicos (también frente al resto de usuarios);
+  - patrón sintético; sin huérfanos;
+  - docente válido, periodo existente y fechas dentro de él, programa del catálogo;
+  - estado coherente (compuerta ARL; cierre con nota y fecha);
+  - los tres estudiantes base presentes;
+  - el archivo de cada documento en el almacenamiento con su huella;
+  - documentos: PDF no vacío, marca sintética en los metadatos, ruta de la práctica, sin duplicados (ruta, huella,
+    versión), nombres naturales;
+  - contenido: E07 coincide, E08 muestra otra identificación, E09 la expedición vencida, E06 y E10 son escaneos sin
+    capa de texto, E12 coincide, E13 cambia el responsable de la ARL, E14 la remuneración (texto del PDF leído con
+    pdf.js); E11 con dos versiones; E15 y E16 con todo lo exigido aprobado;
+  - lecturas registradas coherentes (coincidencia, vigencia y discrepancia crítica de EPS y actas).
+
+**Documentos de capacitación (0.71.0).** Para que el docente tenga que LEER el documento y contrastarlo con SIPRA, como
+en la operación real:
+
+- **Plantillas propias** (pdfkit, carta, una página, determinista): certificado EPS, certificado ARL, acta de inicio de
+  práctica, plan de mejoramiento, formato seguimiento final PSO-F012 y certificación de finalización. Membrete, logo
+  vectorial, número y fecha, tablas, firmas manuscritas dibujadas, sello, QR, pie y número de página.
+- **Emisores ficticios.**
+  - EPS: «Salud Andina EPS», «Bienestar Integral EPS» y «Nueva Vida Salud».
+  - ARL: «Protección Laboral Andina ARL».
+  - Organizaciones: la empresa sintética de las semillas base o, si la base no la tiene, «Servicios Empresariales Andinos
+    S.A.S.». Nunca una empresa real registrada en dev.
+  - Modalidades articuladas: «Fundación Tejido Comunitario Andino».
+  - NIT del rango 99999xxxx (no asignado), dominios `.example` (RFC 2606), teléfonos con prefijo 000.
+  - Jefes y firmantes con nombres inventados.
+  - Logos, sellos y firmas se dibujan con primitivas: nada copiado de una persona u organización real.
+- **Salvaguardas.**
+  - Pie discreto en todas las páginas: «SIMULACIÓN SIPRA · DOCUMENTO SINTÉTICO · SIN VALIDEZ».
+  - Metadatos: `Subject` con esa marca y `Keywords` con `SIMULACION-SIPRA`; `verificar` la busca.
+  - El QR contiene un texto de simulación, sin URL.
+- **Sin pistas.** Los PDF no anuncian errores. Las discrepancias son de negocio y se descubren comparando con SIPRA:
+  - E08: otra identificación;
+  - E09: expedición del 2 de marzo de 2026;
+  - E13: «Afiliación a ARL a cargo de: la institución (CUN)» frente a «empresa» en SIPRA;
+  - E14: «No remunerada» frente a remunerada.
+
+  Los nombres de archivo son naturales (`certificado-afiliacion-2026.pdf`, `acta-inicio-practica.pdf`,
+  `plan-mejoramiento-v1.pdf`/`-v2.pdf`, `formato-seguimiento-final.pdf`, `certificacion-finalizacion.pdf`). El código
+  E01–E20 solo existe en los datos internos y en la salida técnica.
+- **Coherencia con lo registrado.** La lectura sintética que se guarda en la base (EPS leída, número, expedición;
+  remuneración y responsable de ARL del acta) sale de las MISMAS funciones que el PDF: la Mesa muestra lo que el
+  documento dice.
+- **Versiones y escaneos.**
+  - E11: la v1 omite el cronograma (motivo de la devolución) y la v2 lo incluye, con la misma identidad visual.
+  - E06 (EPS, lectura insuficiente) y E10 (plan ilegible) son escaneos degradados, con inclinación, contraste bajo,
+    ruido, una zona borrosa y JPEG. Siguen siendo PDF válidos, sin capa de texto, aptos para OCR y revisión.
+- **Almacenamiento.**
+  - Ruta `practicas/<práctica>/<tipo>/<nombre opaco derivado del id del documento>`.
+  - Se escribe con el puerto de almacenamiento: local o el bucket GCS de dev, nunca directo.
+  - Repetir reescribe el mismo objeto, sin duplicar.
+- **`actualizar-documentos`.**
+  - Para escenarios sembrados con la versión anterior. Regenera cada PDF con los datos que YA están en la base (práctica
+    y versión).
+  - Actualiza solo nombre, ruta, tamaño y huella del documento, y la EPS leída de la validación sintética.
+  - Idempotente; no borra el archivo anterior. Los nombres de jefe de esas prácticas antiguas se conservan.
+
+| Esc. | Situación | Estado | Periodo · modalidad |
+|---|---|---|---|
+| E01 | Recién inscrito (con docente, sin documentos) | Inscrito | 26V06 · pasantía |
+| E02 | Inscrito sin docente | Inscrito | 26P06 · social |
+| E03 | En práctica normal (iniciales aprobados) | En práctica | 2026D · pasantía |
+| E04 | En práctica sin documentos, inicio pasado | En práctica | 26P05 · Estado Joven |
+| E05 | **Sustituto** de «0 documentos exigidos»: la matriz oficial exige documentos en TODAS las modalidades. Combinación de funciones (sin compuerta ARL), sin documentos | En práctica | 2026D · combinación de funciones |
+| E06 | EPS cargada, lectura insuficiente: pendiente en la Mesa | Inscrito (documentación) | 26V06 · pasantía |
+| E07 | EPS válida (coincide, vigente): lista para aprobar | Inscrito | 26P06 · investigación |
+| E08 | EPS inconsistente (documento distinto, bandera crítica) | Inscrito | 2026D · monitoría |
+| E09 | EPS vencida | Inscrito | 26V06 · pasantía |
+| E10 | Plan de mejoramiento ilegible | En práctica | 2026D · pasantía |
+| E11 | Plan devuelto (v1) y reenviado (v2 en revisión) | En práctica | 26P05 · social |
+| E12 | Acta correcta (sin discrepancia crítica) | Inscrito (validación) | 2026D · pasantía |
+| E13 | Acta inconsistente: ARL = CUN frente a empresa | Inscrito (validación) | 26P06 · pasantía |
+| E14 | Acta «no remunerada» frente a SIPRA «remunerada»: probar la corrección administrativa controlada | Inscrito (validación) | 26V06 · pasantía |
+| E15 | Listo para cierre normal: 100 % aprobado, nota 4,2, «Evalúa tu proceso» sin responder | En práctica | 26V05 · pasantía |
+| E16 | Como E15 con «Evalúa tu proceso» respondido, nota 3,9 | En práctica | 26P05 · pasantía |
+| E17 | Cierre excepcional: nota 3,8 y faltan documentos | En práctica | 2026C · social |
+| E18 | Reprobado (nota 2,4) | Reprobado | 2026C · pasantía |
+| E19 | Cerrado aprobado (nota 4,6) | Cerrado | 2026B · pasantía |
+| E20 | Carta: periodo con límite de registro conocido (26V06, 16-ene-2027). «No vigente» se prueba moviendo ese límite desde gestión de periodos | Inscrito | 26V06 · pasantía |
+
+Despliegue: el cambio del SINU simulado (matrículas por documento) llega a dev en GCP con el siguiente despliegue de
+la API; sin él, la carta de los escenarios avisa que no encuentra la matrícula. Los documentos sintéticos no requieren
+despliegue: los escribe la herramienta, desde el PC, en el almacenamiento de dev.
+
 ---
 
 ## 13. Pruebas
@@ -4929,6 +5068,93 @@ con una prueba; lo que el manual no dice, no se inventa.
 ---
 
 ## 21. Bitácora de cambios
+
+### 0.71.0 — 15 de diciembre de 2026
+
+Ambiente de capacitación: documentos sintéticos con apariencia institucional, y retiro de la pantalla «Vistas SINU».
+
+- **Documentos de los escenarios E01–E20** (§12.2).
+  - Nuevo generador `seeds/documentos-sinteticos.ts` con seis plantillas: EPS, ARL, acta de inicio, plan de
+    mejoramiento, seguimiento final PSO-F012 y certificación de finalización.
+  - Emisores ficticios, pie y metadatos «SIMULACIÓN SIPRA · SIN VALIDEZ», QR sin URL, determinista.
+  - Variantes por escenario: EPS correcta, inconsistente, vencida y escaneada; acta consistente e inconsistente.
+  - E11 con v1 incompleta y v2 corregida; expedientes completos en E15, E16 y E19.
+  - Nombres de archivo naturales y ruta determinista por documento: repetir no duplica archivos.
+  - La lectura sintética guardada sale de las mismas funciones que el PDF.
+  - Jefes y funciones de las prácticas nuevas con datos ficticios realistas.
+  - La empresa de los documentos solo puede ser la sintética de las semillas base, o una organización ficticia.
+- **`seed:escenarios`.**
+  - Nuevo comando `actualizar-documentos` para bases sembradas con la versión anterior.
+  - `verificar` comprueba además: marca sintética, ruta, duplicados y nombres; el contenido de las discrepancias y de
+    las coincidencias, leído con pdf.js; E11 con dos versiones; E15 y E16 completos; y la coherencia de las lecturas
+    registradas.
+- **Vistas SINU retirada de la interfaz.**
+  - Sin entrada de menú, sin ruta `/vistas`, sin migas.
+  - Se eliminaron `features/vistas/vistas.component.ts`, los tres métodos de `ApiService` y sus tres modelos, que solo
+    usaba esa pantalla.
+  - Prueba de navegación: menú exacto del administrador y ausencia de la pantalla.
+  - El backend NO se tocó: `SinuPort`, los adaptadores, el SINU simulado y sus matrículas siguen igual.
+  - `VistasSinuUseCase` NO se puede retirar: la tarea programada `sincronizarPeriodosActivos` (sincronización diaria de
+    docentes) lo usa.
+  - Los endpoints `GET /vistas/sinu/estudiante`, `GET /vistas/sinu/matriculas` y `POST /vistas/sincronizar-docentes`
+    quedan sin consumidor en la web. Se conservan, protegidos por rol, hasta decidir si se retiran.
+- **Pruebas.**
+  - `test/documentos-sinteticos.spec.ts`: 17 pruebas.
+  - Navegación web: 2 pruebas nuevas.
+  - Punta a punta contra la base local, en una transacción revertida: crear 20; la repetición crea 0; `verificar` pasa
+    12 de 12 comprobaciones (49/49 archivos); `actualizar-documentos` da 0, luego 2 tras simular una siembra anterior,
+    luego 0; no queda nada en la base.
+
+### 0.70.0 — 15 de diciembre de 2026
+
+Escenarios funcionales sintéticos para validar con usuarios en `dev` (§12.2).
+
+- **Nueva herramienta `seed:escenarios`** (`crear` y `verificar`), exclusiva de `dev`: 20 estudiantes sintéticos
+  (E01–E20) con una práctica cada uno, construidos con las entidades y servicios del dominio. Es idempotente, con IDs
+  reservados `00000000-0000-4000-8e5c-…`, y no borra nada.
+- **SINU simulado.** Responde por documento a las 20 matrículas sintéticas (la carta exige matrícula). El listado por
+  periodo y la sincronización de docentes no cambian.
+- **E05.** «0 documentos exigidos» no es reproducible: la matriz oficial exige documentos en todas las modalidades. Se
+  sustituye por combinación de funciones sin documentos.
+- **Pruebas.** `test/escenarios-practicas.spec.ts` (21 pruebas). Prueba de punta a punta contra la base local de
+  desarrollo, dentro de una transacción revertida: 20 creados; la segunda ejecución crea 0; `verificar` pasa sus 10
+  comprobaciones (49/49 archivos con su huella); no queda nada en la base.
+
+### 0.69.0 — 15 de diciembre de 2026
+
+UX del módulo de Prácticas: las capacidades de 0.68.0 se hacen visibles. No cambia ninguna regla de gobierno; el servidor
+sigue siendo la autoridad.
+
+- **API.**
+  - `PracticaRespuestaDto` agrega `estadoOperativo`, `etiquetaEstadoOperativo` y `acciones`
+    `{ cambiarEstado, editar, carta, historial }`. Las acciones se calculan con la misma matriz que autoriza las rutas
+    (`permisosGobiernoDe` y `accionesPracticaPara`) y la API vuelve a exigir todo.
+  - `ROLES_EMITEN_CARTA` y `ROLES_VEN_HISTORIAL_PRACTICA` pasan a `rol.vo.ts`.
+- **Carta de presentación.**
+  - Administración emite (vista previa, generación, PDF, consulta) con alcance institucional. **No anula**: la anulación
+    sigue en coordinación y analista.
+  - El personal puede pedir la carta con `practicaId` sin el documento: el servidor resuelve el estudiante por la práctica.
+    Si la práctica está fuera de alcance, responde 404, igual que una inexistente.
+  - La pantalla de cartas acepta `?practica=<id>&periodo=<código>` (nunca la cédula en la URL).
+- **Expediente.**
+  - El encabezado muestra «Estado de la práctica» (operativo) y, solo cuando aporta, el dato técnico con otro nombre
+    («Proceso documental: En validación», «Situación: Suspendida»).
+  - Barra de acciones: «Cambiar estado» (principal), «Editar práctica», «Carta de presentación» y «Ver historial», según
+    `p.acciones`.
+  - `PracticaGobiernoComponent` queda como la ÚNICA instancia, en el encabezado. El bloque de cierre, la pestaña «Datos»
+    («Datos administrativos de la práctica» → «Editar datos») y los atajos `?accion=estado|editar|historial` abren sus
+    mismos diálogos.
+  - Cierre del proceso: «Requisitos de cierre» (documentación aprobada, calificación docente) separados de «Opcional»
+    (evaluación del proceso por el estudiante). «Cerrar práctica» depende de `puedeCerrar` del servidor; «Cierre
+    excepcional» abre el diálogo de estado con «Cerrado» preseleccionado (confirmación y justificación).
+- **Listado.**
+  - Columna Estado con el estado operativo y el detalle técnico secundario.
+  - Con 0 documentos exigidos muestra «Sin documentos exigidos», no porcentajes.
+  - Menú «⋮» por fila (Ver expediente, Cambiar estado, Editar práctica, Carta de presentación, Ver historial) según
+    `p.acciones`.
+- **Pruebas.**
+  - API: permisos de carta, carta desde la práctica y acciones proyectadas por perfil.
+  - Web: nueva `acciones-practica.spec.ts`; se actualizaron `carta-presentacion` y `gobierno-practica-g5`.
 
 ### 0.68.1 — 15 de diciembre de 2026
 
