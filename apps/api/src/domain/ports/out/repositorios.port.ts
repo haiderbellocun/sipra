@@ -48,6 +48,11 @@ export interface FiltroPracticas {
    * tutor distintos), aunque compartan escuela. Lo fija el caso de uso; no viene del cliente.
    */
   capacitacionPropiaDe?: string;
+  /**
+   * Alcance del DOCENTE, el mismo de `Practica.visiblePara`: prácticas de sus escuelas, las que tiene asignadas como tutor y
+   * los escenarios de capacitación de su grupo (aunque no tenga escuela). Lo fija el caso de uso.
+   */
+  alcanceDocente?: { id: string; escuelas: readonly string[] };
   capacitacionEscenario?: string;
   limite?: number;
   desplazamiento?: number;

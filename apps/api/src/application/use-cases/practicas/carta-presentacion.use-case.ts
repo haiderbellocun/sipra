@@ -238,7 +238,9 @@ export class CartaPresentacionUseCase {
   async listar(filtro: FiltroCartas, actor: Actor): Promise<CartaRespuesta[]> {
     if (!ROLES_CONSULTAN_CARTA.includes(actor.rol)) return [];
     const seguro: FiltroCartas = actor.rol === Rol.ESTUDIANTE ? { ...filtro, estudianteId: actor.id } : filtro;
-    const cartas = (await this.cartas.listar(seguro)).filter((c) => this.cartaEnAlcance(c, actor));
+    const todas = await this.cartas.listar(seguro);
+    const enAlcance = await Promise.all(todas.map((c) => this.cartaEnAlcance(c, actor)));
+    const cartas = todas.filter((_, i) => enAlcance[i]);
     return Promise.all(cartas.map(async (c) => {
       const u = await this.usuarios.buscarPorId(c.estudianteId);
       return this.aRespuesta(c, u?.nombre ?? '—', u?.instantanea().documento ?? null);
@@ -488,11 +490,19 @@ export class CartaPresentacionUseCase {
       const propias = escuelasDeCoordinacion(actor);
       return propias === null || (escuelaId !== null && propias.includes(escuelaId));
     }
+    // Capacitación (DT §12.3): sobre un escenario sintético decide solo `visiblePara` (pertenencia al grupo), nunca la escuela.
+    if (actor.rol === Rol.TUTOR && practicas.some((p) => p.instantanea().capacitacion)) return false;
     if (actor.rol === Rol.TUTOR) return escuelaId !== null && actor.escuelas.includes(escuelaId);
     return false;
   }
 
-  private cartaEnAlcance(c: CartaPresentacion, actor: Actor): boolean {
+  private async cartaEnAlcance(c: CartaPresentacion, actor: Actor): Promise<boolean> {
+    // Capacitación (DT §12.3): la carta de un escenario sintético la alcanza el docente por pertenencia a su grupo, no
+    // por escuela (aislamiento entre docentes). Las cartas reales conservan la regla de siempre.
+    if (actor.rol === Rol.TUTOR && c.practicaId) {
+      const practica = await this.practicas.buscarPorId(c.practicaId);
+      if (practica?.instantanea().capacitacion) return practica.visiblePara(actor);
+    }
     switch (actor.rol) {
       case Rol.ESTUDIANTE: return c.estudianteId === actor.id;
       case Rol.ADMINISTRADOR: case Rol.AUXILIAR: return true;
@@ -513,7 +523,7 @@ export class CartaPresentacionUseCase {
   private async exigirVisible(id: string, actor: Actor): Promise<CartaPresentacion> {
     if (!ROLES_CONSULTAN_CARTA.includes(actor.rol)) throw new NotFoundException('Carta no encontrada');
     const carta = await this.cartas.buscarPorId(id);
-    if (!carta || !this.cartaEnAlcance(carta, actor)) throw new NotFoundException('Carta no encontrada');
+    if (!carta || !(await this.cartaEnAlcance(carta, actor))) throw new NotFoundException('Carta no encontrada');
     return carta;
   }
 

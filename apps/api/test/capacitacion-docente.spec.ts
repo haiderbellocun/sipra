@@ -87,7 +87,7 @@ describe('Capacitación docente · espacio de identificadores', () => {
 });
 
 describe('Capacitación docente · alcance del docente', () => {
-  it('excluye y explica: cuentas sintéticas, inactivos, solo consulta, sin escuela y escuelas sin programa', () => {
+  it('excluye y explica: cuentas sintéticas, inactivos, solo consulta y escuelas sin programa; sin escuela SÍ recibe grupo', () => {
     const { elegibles, excluidos } = clasificarDocentes([
       docente(['ESC-NEG']),
       docente(['ESC-NEG'], { id: '00000000-0000-4000-8000-000000000002' }),
@@ -98,8 +98,12 @@ describe('Capacitación docente · alcance del docente', () => {
       docente(['ESC-SOC']),
       docente(['ESC-NEG'], { rol: 'coordinador' }),
     ]);
-    expect(elegibles).toHaveLength(1);
-    expect(excluidos.map((e) => e.motivo)).toEqual(['cuenta_sintetica', 'cuenta_sintetica', 'inactivo', 'solo_consulta', 'sin_escuela', 'sin_programa', 'no_es_docente']);
+    expect(elegibles).toHaveLength(2);
+    expect(excluidos.map((e) => e.motivo)).toEqual(['cuenta_sintetica', 'cuenta_sintetica', 'inactivo', 'solo_consulta', 'sin_programa', 'no_es_docente']);
+    // Sin escuela: los programas válidos del catálogo, sin tocar la cuenta (sus escuelas siguen vacías).
+    const sinEscuela = elegibles.find((e) => e.docente.escuelas.length === 0)!;
+    expect(sinEscuela.programas).toEqual(['ADM', 'SIS', 'COM']);
+    expect(sinEscuela.docente.escuelas).toEqual([]);
     expect(esCuentaSintetica({ id: '7d0c2a51-0000-4b8e-a1c2-5e6f7a8b9c0d', correo: 'ana.perez@cun.edu.co' })).toBe(false);
   });
 
@@ -120,7 +124,7 @@ describe('Capacitación docente · alcance del docente', () => {
     expect(() => adaptarEscenario(ESCENARIOS[0], [])).toThrow();
   });
 
-  it.each([[['ESC-NEG']], [['ESC-ING']], [['ESC-COM']], [['ESC-NEG', 'ESC-ING', 'ESC-COM']]])(
+  it.each([[['ESC-NEG']], [['ESC-ING']], [['ESC-COM']], [['ESC-NEG', 'ESC-ING', 'ESC-COM']], [[]]])(
     'los 20 escenarios se construyen coherentes para el alcance %j, con docente en 19 y E02 sin docente',
     (escuelas) => {
       const e = elegible(escuelas);
@@ -128,7 +132,7 @@ describe('Capacitación docente · alcance del docente', () => {
       expect(planes).toHaveLength(20);
       expect(verificarPlanes(planes, patronGrupo(5, 1))).toEqual([]);
       for (const p of planes) {
-        expect(escuelas).toContain(p.practica.escuelaId);
+        expect(escuelas.length ? escuelas : ['ESC-NEG', 'ESC-ING', 'ESC-COM']).toContain(p.practica.escuelaId);
         expect(p.practica.id.startsWith(prefijoGrupo(5, 1))).toBe(true);
         expect(p.practica.tutorId).toBe(p.definicion.codigo === 'E02' ? null : e.docente.id);
         expect(p.estudiante.documento).toMatch(RANGO_DOCUMENTOS_CAPACITACION);

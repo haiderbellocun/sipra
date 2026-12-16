@@ -126,6 +126,11 @@ export function estudianteCapacitacion(grupo: number, generacion: number, escena
 
 // ── Alcance del docente ────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Todos los programas del catálogo de matrícula disponible (SINU simulado), en orden fijo. */
+export function programasDelCatalogo(): ClavePrograma[] {
+  return Object.keys(PROGRAMAS_ESCENARIOS) as ClavePrograma[];
+}
+
 /** Programas del catálogo de matrícula disponible (SINU simulado) que caen en las escuelas del docente, en orden fijo. */
 export function programasDelAlcance(escuelas: readonly string[]): ClavePrograma[] {
   return (Object.keys(PROGRAMAS_ESCENARIOS) as ClavePrograma[]).filter((k) => escuelas.includes(PROGRAMAS_ESCENARIOS[k].escuelaId));
@@ -150,7 +155,7 @@ export interface DocenteCandidato {
   escuelas: readonly string[];
 }
 
-export type MotivoExclusion = 'cuenta_sintetica' | 'inactivo' | 'no_es_docente' | 'solo_consulta' | 'sin_escuela' | 'sin_programa';
+export type MotivoExclusion = 'cuenta_sintetica' | 'inactivo' | 'no_es_docente' | 'solo_consulta' | 'sin_programa';
 
 export interface DocenteElegible { docente: DocenteCandidato; programas: ClavePrograma[]; escuelasSinPrograma: string[] }
 export interface DocenteExcluido { docente: DocenteCandidato; motivo: MotivoExclusion; detalle: string }
@@ -174,7 +179,9 @@ export function clasificarDocentes(candidatos: readonly DocenteCandidato[]): { e
     if (esCuentaSintetica(d)) { excluir('cuenta_sintetica', 'cuenta de semillas o de prueba'); continue; }
     if (!d.activo) { excluir('inactivo', 'cuenta inactiva'); continue; }
     if (d.permiso !== 'escritura') { excluir('solo_consulta', 'perfil de solo consulta: no puede ejecutar los ejercicios'); continue; }
-    if (d.escuelas.length === 0) { excluir('sin_escuela', 'sin escuela asignada'); continue; }
+    // Sin escuela asignada (caso de los docentes institucionales en dev): los escenarios usan los programas válidos del
+    // catálogo de matrícula. La cuenta del docente NO cambia: su acceso a los escenarios es por pertenencia al grupo.
+    if (d.escuelas.length === 0) { elegibles.push({ docente: d, programas: programasDelCatalogo(), escuelasSinPrograma: [] }); continue; }
     const programas = programasDelAlcance(d.escuelas);
     const escuelasSinPrograma = d.escuelas.filter((e) => !programas.some((p) => PROGRAMAS_ESCENARIOS[p].escuelaId === e));
     if (programas.length === 0) { excluir('sin_programa', `sus escuelas (${d.escuelas.join(', ')}) no tienen programa en el catálogo de matrícula`); continue; }

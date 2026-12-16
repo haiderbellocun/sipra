@@ -3975,12 +3975,15 @@ SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- restablec
   - documentos `19GGGVVNN` + DV NUIP válido;
   - correos `nombre.apellido.cGGGVVNN@estudiante.cun.edu.co`;
   - nombres ficticios realistas, deterministas y distintos dentro del grupo.
-- **Quién recibe grupo.** `tutor` activo, con permiso `escritura`, no sintético (ni `00000000-0000-…` ni correo de
-  prueba) y con alguna escuela que tenga programa en el catálogo de matrícula de dev. Los demás se REPORTAN en
-  `planificar` con su motivo: `cuenta_sintetica`, `inactivo`, `solo_consulta`, `sin_escuela`, `sin_programa`. No se
-  inventan asignaciones ni se amplían permisos; una escuela sin programa (hoy `ESC-SOC`) se avisa y no se usa.
+- **Quién recibe grupo.** `tutor` activo, con permiso `escritura` y no sintético (ni `00000000-0000-…` ni correo de
+  prueba). Los demás se REPORTAN en `planificar` con su motivo: `cuenta_sintetica`, `inactivo`, `solo_consulta`,
+  `sin_programa` (sus escuelas existen pero ninguna tiene programa, hoy `ESC-SOC`). No se inventan asignaciones ni se
+  amplían permisos. **Un docente sin escuela asignada SÍ recibe grupo** (0.73.0, caso de los 12 docentes
+  institucionales de dev): sus escenarios usan los programas válidos del catálogo y su cuenta no cambia (sigue sin
+  escuelas); su acceso a ellos es por pertenencia al grupo.
 - **Alcance.** Cada escenario conserva su programa si el docente lo tiene; si no, toma por turno uno de los programas
-  de sus escuelas (`ADM`/`ESC-NEG`, `SIS`/`ESC-ING`, `COM`/`ESC-COM`). Periodo, modalidad, fechas y situación no
+  de sus escuelas o, si no tiene escuelas, del catálogo de matrícula (`ADM`/`ESC-NEG`, `SIS`/`ESC-ING`,
+  `COM`/`ESC-COM`). Periodo, modalidad, fechas y situación no
   cambian. El docente queda asignado en 19 prácticas; **E02 queda sin docente** para el ejercicio de asignación
   administrativa.
 - **Permisos y aislamiento (0.73.0).** No se crea ningún permiso ni rol. Para las prácticas REALES la matriz de §5 no
@@ -3997,6 +4000,14 @@ SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- restablec
       de prácticas (`capacitacionPropiaDe`, que fija el caso de uso y no el cliente), cola de las Mesas de RUT y de
       Cámara, expediente documental, tablero de cumplimiento, detalle analítico y CSV, reporte SGP de prácticas y
       costos de IA por estudiante. El listado vuelve a filtrar con `visiblePara` como segunda barrera.
+  - **Pertenencia al grupo (docentes sin escuela).** El alcance del docente se expresa en SQL igual que en
+    `visiblePara`: prácticas de sus escuelas, las que tiene asignadas y los escenarios VIGENTES de su grupo
+    (`FiltroPracticas.alcanceDocente`, `sqlCapacitacionPropia`), en el listado, el expediente documental, el
+    cumplimiento y la cola RUT/Cámara. La bitácora reconoce al dueño del grupo como docente, la carta
+    de un escenario se resuelve por `visiblePara` (no por escuela) y la asignación administrativa del E02 acepta como
+    tutor al dueño del grupo aunque no tenga escuela. Un docente sin escuela no gana NINGÚN acceso a prácticas reales:
+    solo las que ya tenga asignadas como tutor (sin cambios). Los reportes SGP, la analítica y los costos de IA siguen
+    acotados a escuelas, sin cambios: para él quedan vacíos.
   - **Quién no cambia.** Administración conserva el acceso institucional a todos los grupos. Coordinación, analista,
     director, auxiliar y extensión conservan su alcance de siempre (por escuela o institucional). Las mesas de EPS y de
     Actas no las opera el docente.
@@ -4045,9 +4056,12 @@ SIPRA_AMBIENTE=dev npm run seed:capacitacion --workspace=@sipra/api -- restablec
     práctica real, y ninguna práctica real en el registro.
 
 **Probado en local (16-dic-2026)**, en una transacción revertida sobre `sipra_dev` con la migración aplicada dentro de
-ella: 96 comprobaciones, 0 fallas; al revertir no queda ninguna fila ni tabla. Se comprobó:
-- crear 3 grupos (60 escenarios); repetir crea 0;
-- ESC-SOC y «sin escuela» reportados y sin grupo;
+ella: 122 comprobaciones, 0 fallas; al revertir no queda ninguna fila ni tabla. Se comprobó:
+- crear 4 grupos (80 escenarios); repetir crea 0;
+- ESC-SOC reportado y sin grupo; el docente sin escuela recibe grupo (ADM/SIS/COM) y su cuenta sigue sin escuelas;
+- docente sin escuela: listado = sus 20 escenarios y nada más (ni otro grupo ni prácticas reales), consulta directa de
+  su E07 sí y del ajeno no, su E02 visible, expediente documental y cumplimiento solo de su grupo, y el otro docente no
+  recibe ninguno de sus escenarios;
 - `verificar` sin fallas;
 - A aprueba su E07 y el E07 de B no cambia; rutas distintas;
 - dos docentes de ESC-NEG: ninguno ve el E07 ni el E02 del otro; una práctica real de la escuela sigue visible para
@@ -5325,7 +5339,11 @@ Capacitación docente: escenarios independientes por docente (§12.3).
 - **Auditoría del restablecimiento**: exige `--administrador`; registro `capacitacion_grupo_restablecido` en la misma
   transacción; lo pendiente se devuelve a nombre de ese administrador; las generaciones anteriores quedan trazables.
 - **Pruebas**: `test/capacitacion-aislamiento.spec.ts` (dos docentes de la misma escuela: expediente, historial,
-  gobierno, listado, documentos, decisión, bitácora y calificación) y E2E local con 96 comprobaciones.
+  gobierno, listado, documentos, decisión, bitácora y calificación; dos docentes SIN escuela: consulta, cambio de
+  fechas, listado, documentos, bitácora y asignación del E02) y E2E local con 122 comprobaciones.
+- **Docentes sin escuela asignada** (12 docentes institucionales de dev, todos sin escuela): reciben grupo con los
+  programas del catálogo, sin asignarles escuelas; su acceso es por pertenencia al grupo. Motivo `sin_escuela`
+  eliminado. Previsto en GCP: 12 grupos, 240 estudiantes, 588 PDF.
 
 ### 0.72.0 — 15 de diciembre de 2026
 

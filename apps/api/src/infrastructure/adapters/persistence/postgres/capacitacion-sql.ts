@@ -15,6 +15,16 @@ export function sqlSinCapacitacionAjena(practica: string, docente: string): stri
                AND ${practica}.tutor_id IS DISTINCT FROM ${docente}::uuid))`;
 }
 
+/**
+ * La práctica `p` es un escenario VIGENTE del grupo del docente: el acceso por pertenencia al grupo, que no depende de
+ * una escuela asignada. Con `docente` NULL es falso (solo amplía el alcance del docente sobre SU grupo).
+ */
+export function sqlCapacitacionPropia(practica: string, docente: string): string {
+  return `EXISTS (SELECT 1 FROM capacitacion_practicas cap_c
+            JOIN capacitacion_grupos cap_g ON cap_g.numero = cap_c.grupo
+           WHERE cap_c.practica_id = ${practica}.id AND cap_c.vigente AND cap_g.docente_id = ${docente}::uuid)`;
+}
+
 /** Lo mismo como lista de IDs excluidos (para condiciones sobre la columna `id`). */
 export function sqlIdsCapacitacionAjena(docente: string): string {
   return `SELECT cap_c.practica_id FROM capacitacion_practicas cap_c

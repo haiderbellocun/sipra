@@ -193,6 +193,13 @@ export function condicionCapacitacion(filtro: FiltroPracticas): FindOperator<str
     params.capPropia = filtro.capacitacionPropiaDe;
     partes.push((a) => `${a} NOT IN (${sqlIdsCapacitacionAjena(':capPropia')})`);
   }
+  if (filtro.alcanceDocente) {
+    params.docId = filtro.alcanceDocente.id;
+    params.docEscuelas = [...filtro.alcanceDocente.escuelas];
+    partes.push((a) => `${a} IN (SELECT dp.id FROM practicas dp WHERE dp.escuela_id = ANY(:docEscuelas::text[]) OR dp.tutor_id = :docId::uuid
+      UNION SELECT cap_c.practica_id FROM capacitacion_practicas cap_c JOIN capacitacion_grupos cap_g ON cap_g.numero = cap_c.grupo
+       WHERE cap_c.vigente AND cap_g.docente_id = :docId::uuid)`);
+  }
   return Raw((a) => partes.map((p) => p(a)).join(' AND '), params) as FindOperator<string>;
 }
 

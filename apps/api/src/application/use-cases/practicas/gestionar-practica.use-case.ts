@@ -770,7 +770,9 @@ export class GestionarPracticaUseCase {
     if (!d || d.rol !== Rol.TUTOR) throw new BadRequestException('El usuario indicado no es un docente facilitador.');
     if (!d.activo) throw new BadRequestException('El docente facilitador está inhabilitado: no recibe asignaciones.');
     if (d.permiso !== 'escritura') throw new BadRequestException('El docente facilitador tiene permiso de solo consulta.');
-    if (!d.escuelas.includes(practica.escuelaId)) {
+    // Capacitación (DT §12.3): el dueño del grupo recibe su E02 aunque no tenga escuela asignada.
+    const duenoDelGrupo = practica.instantanea().capacitacion?.responsableId === tutorId;
+    if (!duenoDelGrupo && !d.escuelas.includes(practica.escuelaId)) {
       throw new BadRequestException('La escuela de la práctica no está en el alcance de ese docente facilitador.');
     }
     return { nombre: d.nombre };
@@ -950,7 +952,11 @@ export class GestionarPracticaUseCase {
         return { ...filtro, empresaId: actor.empresaId ?? '__sin_empresa__', estudianteId: undefined };
       case Rol.TUTOR:
         // Capacitación aislada por docente (DT §12.3): nunca los escenarios de otro docente de su escuela.
-        return { ...filtro, escuelaIds: actor.escuelas, estudianteId: undefined, capacitacionPropiaDe: actor.id };
+        // Mismo alcance que `visiblePara`: escuelas, asignadas y su grupo de capacitación (sin depender de una escuela).
+        return {
+          ...filtro, escuelaIds: undefined, estudianteId: undefined, capacitacionPropiaDe: actor.id,
+          alcanceDocente: { id: actor.id, escuelas: actor.escuelas },
+        };
       case Rol.COORDINADOR:
       case Rol.ANALISTA:
       case Rol.DIRECTOR: {

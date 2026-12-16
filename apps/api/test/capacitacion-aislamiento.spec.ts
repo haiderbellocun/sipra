@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { GestionarDocumentoUseCase } from '../src/application/use-cases/documentos/gestionar-documento.use-case';
 import { BitacoraUseCase } from '../src/application/use-cases/practicas/bitacora.use-case';
 import { docenteCapacitacion } from '../src/application/use-cases/practicas/capacitacion-alcance';
@@ -9,7 +9,7 @@ import { DatosPractica, EstadoPractica, Practica } from '../src/domain/entities/
 import { TipoEntradaBitacora } from '../src/domain/entities/bitacora.entity';
 import { Rol } from '../src/domain/value-objects/rol.vo';
 import { sqlIdsCapacitacionAjena, sqlSinCapacitacionAjena } from '../src/infrastructure/adapters/persistence/postgres/capacitacion-sql';
-import { ESC_A, ESC_B, actorDe, documentoDe, practicaDe } from './soporte-autorizacion';
+import { ESC_A, ESC_B, actorDe, documentoDe, practicaDe, usuarioDe } from './soporte-autorizacion';
 
 /**
  * Capacitación docente (DT §12.3): dos docentes de la MISMA escuela no se ven ni se tocan los escenarios sintéticos.
@@ -129,7 +129,8 @@ describe('Capacitación · expediente y gobierno con dos docentes de la misma es
     const { caso } = montarPractica(deA());
     (caso as unknown as { practicas: { listar: jest.Mock } }).practicas.listar = listar;
     const respuesta = await caso.listar({}, docenteB);
-    expect(listar.mock.calls[0][0]).toMatchObject({ capacitacionPropiaDe: DOCENTE_B, escuelaIds: [ESC_A] });
+    expect(listar.mock.calls[0][0]).toMatchObject({ capacitacionPropiaDe: DOCENTE_B, alcanceDocente: { id: DOCENTE_B, escuelas: [ESC_A] } });
+    expect(listar.mock.calls[0][0].escuelaIds).toBeUndefined();
     expect(respuesta.map((p) => p.id).sort()).toEqual(['cap-b-e07', 'real-1']);
   });
 
@@ -139,6 +140,7 @@ describe('Capacitación · expediente y gobierno con dos docentes de la misma es
     (caso as unknown as { practicas: { listar: jest.Mock } }).practicas.listar = listar;
     const respuesta = await caso.listar({}, admin);
     expect(listar.mock.calls[0][0].capacitacionPropiaDe).toBeUndefined();
+    expect(listar.mock.calls[0][0].alcanceDocente).toBeUndefined();
     expect(respuesta).toHaveLength(2);
   });
 });
@@ -211,5 +213,78 @@ describe('Capacitación · bitácora y calificación con dos docentes de la mism
 
   it('A sí lee su bitácora', async () => {
     await expect(montar().caso.listar('cap-a-e07', docenteA)).resolves.toEqual([]);
+  });
+});
+
+// ── Docentes SIN escuela asignada (caso de los docentes institucionales en dev) ───────────────────────────────────
+
+describe('Capacitación · docentes sin escuela: gestionan su grupo por pertenencia, nunca el de otro', () => {
+  const sinEscuelaA = actorDe(Rol.TUTOR, { id: DOCENTE_A, escuelas: [] });
+  const sinEscuelaB = actorDe(Rol.TUTOR, { id: DOCENTE_B, escuelas: [] });
+
+  it('ve sus escenarios (E07 asignado y E02 sin docente) y no los del otro', () => {
+    expect(visible(deA(), sinEscuelaA)).toBe(true);
+    expect(visible(e02DeA(), sinEscuelaA)).toBe(true);
+    expect(visible(deA(), sinEscuelaB)).toBe(false);
+    expect(visible(e02DeA(), sinEscuelaB)).toBe(false);
+  });
+
+  it('no gana acceso a prácticas reales: solo las que ya tenga asignadas como tutor', () => {
+    expect(visible(real(), sinEscuelaA)).toBe(false);
+    expect(visible(practicaDe({ id: 'real-2', tutorId: DOCENTE_A }), sinEscuelaA)).toBe(true);
+  });
+
+  it('consulta y gestiona su expediente (cambio de fechas auditado); el otro docente recibe 404', async () => {
+    const { caso, guardar } = montarPractica(deA({ estado: EstadoPractica.INSCRITA }));
+    await expect(caso.obtener('cap-a-e07', sinEscuelaA)).resolves.toMatchObject({ id: 'cap-a-e07' });
+    await expect(caso.obtener('cap-a-e07', sinEscuelaB)).rejects.toThrow(NotFoundException);
+    await expect(caso.modificarPractica('cap-a-e07', { fechaInicio: '2026-08-25', justificacion: 'Ensayo sintético de aislamiento.' }, sinEscuelaB))
+      .rejects.toThrow(NotFoundException);
+    expect(guardar).not.toHaveBeenCalled();
+  });
+
+  it('el listado lleva el alcance por pertenencia (sin escuelas) y no el universo institucional', async () => {
+    const listar = jest.fn().mockResolvedValue([deA(), e02DeA(), deB(), real()]);
+    const { caso } = montarPractica(deA());
+    (caso as unknown as { practicas: { listar: jest.Mock } }).practicas.listar = listar;
+    const respuesta = await caso.listar({}, sinEscuelaA);
+    expect(listar.mock.calls[0][0]).toMatchObject({ capacitacionPropiaDe: DOCENTE_A, alcanceDocente: { id: DOCENTE_A, escuelas: [] } });
+    expect(respuesta.map((p) => p.id).sort()).toEqual(['cap-a-e02', 'cap-a-e07']);
+  });
+
+  it('documentos: los suyos sí; los del otro, 404', async () => {
+    const { caso } = montarDocumentos(deA());
+    await expect(caso.listarPorPractica('cap-a-e07', sinEscuelaA)).resolves.toHaveLength(1);
+    await expect(caso.listarPorPractica('cap-a-e07', sinEscuelaB)).rejects.toThrow(NotFoundException);
+  });
+
+  it('E02: coordinación asigna como tutor al dueño del grupo sin escuela; a otro docente sin escuela, no', async () => {
+    const { caso, guardar } = montarPractica(e02DeA());
+    const usuarios: Record<string, ReturnType<typeof usuarioDe>> = {
+      [DOCENTE_A]: usuarioDe(Rol.TUTOR, { id: DOCENTE_A, escuelas: [] }),
+      [DOCENTE_B]: usuarioDe(Rol.TUTOR, { id: DOCENTE_B, escuelas: [] }),
+    };
+    (caso as unknown as { usuarios: { buscarPorId: (id: string) => Promise<unknown> } }).usuarios.buscarPorId = (id: string) => Promise.resolve(usuarios[id] ?? null);
+    const coordinacion = actorDe(Rol.COORDINADOR);
+    await expect(caso.asignarTutor('cap-a-e02', DOCENTE_B, coordinacion)).rejects.toThrow(/alcance de ese docente/);
+    expect(guardar).not.toHaveBeenCalled();
+    await caso.asignarTutor('cap-a-e02', DOCENTE_A, coordinacion);
+    expect(guardar).toHaveBeenCalledTimes(1);
+    expect(guardar.mock.calls[0][0]).toMatchObject({ tutorId: DOCENTE_A });
+  });
+
+  it('bitácora: el dueño sin escuela escribe en su E02 (sin tutor); el otro docente, 404', async () => {
+    const bitacora = { listarPorPractica: jest.fn().mockResolvedValue([]), guardar: jest.fn((e: unknown) => Promise.resolve(e)), agregar: jest.fn((e: unknown) => Promise.resolve(e)), ultimaPorTipo: jest.fn() };
+    const practicas = { buscarPorId: jest.fn().mockResolvedValue(deA({ id: 'cap-a-e02', tutorId: null, estado: EstadoPractica.ACTIVA })), guardar: jest.fn() };
+    const caso = new BitacoraUseCase(bitacora as never, practicas as never, { listarPorPractica: jest.fn().mockResolvedValue([]) } as never,
+      { buscarPorId: jest.fn().mockResolvedValue(null) } as never, { registrar: jest.fn().mockResolvedValue(undefined) } as never, {} as never, {} as never);
+    const entrada = { tipo: TipoEntradaBitacora.MENSAJE_LIBRE, mensaje: 'Mensaje sintético de capacitación.' };
+    await expect(caso.escribir('cap-a-e02', entrada, sinEscuelaB)).rejects.toThrow(NotFoundException);
+    expect(bitacora.agregar).not.toHaveBeenCalled();
+    // El permiso del dueño se comprueba antes de guardar; la respuesta (mapeo de la entrada) no es objeto de esta prueba.
+    const error: unknown = await caso.escribir('cap-a-e02', entrada, sinEscuelaA).then(() => null, (e: unknown) => e);
+    expect(error).not.toBeInstanceOf(NotFoundException);
+    expect(error).not.toBeInstanceOf(ForbiddenException);
+    expect(bitacora.agregar).toHaveBeenCalledTimes(1);
   });
 });

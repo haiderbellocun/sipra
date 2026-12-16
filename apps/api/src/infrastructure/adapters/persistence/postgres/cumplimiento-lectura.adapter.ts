@@ -5,7 +5,7 @@ import { EstadoObligacion } from '../../../../domain/entities/obligacion.entity'
 import {
   AlcanceCumplimiento, CumplimientoLecturaPort, FilaObligacionAlcance, FiltroCumplimiento, OpcionesCumplimiento,
 } from '../../../../domain/ports/out/cumplimiento-lectura.port';
-import { sqlSinCapacitacionAjena } from './capacitacion-sql';
+import { sqlCapacitacionPropia, sqlSinCapacitacionAjena } from './capacitacion-sql';
 
 /** Universo: las prácticas anuladas o canceladas no generan obligaciones exigibles (G5: el registro anulado se reemplaza). */
 const EXCLUIDAS = ['anulada', 'cancelada'];
@@ -32,7 +32,8 @@ export class CumplimientoLecturaPgAdapter implements CumplimientoLecturaPort {
          JOIN usuarios u ON u.id = p.estudiante_id
          LEFT JOIN cat_escuela ce ON ce.codigo = p.escuela_id
         WHERE p.estado <> ALL($1::varchar[])
-          AND ($2::boolean OR p.escuela_id = ANY($3::varchar[]) OR ($4::uuid IS NOT NULL AND p.tutor_id = $4::uuid))
+          AND ($2::boolean OR p.escuela_id = ANY($3::varchar[]) OR ($4::uuid IS NOT NULL AND p.tutor_id = $4::uuid)
+               OR ${sqlCapacitacionPropia('p', '$4')})
           AND ${sqlSinCapacitacionAjena('p', '$4')}
           AND ($5::varchar IS NULL OR p.periodo_academico = $5)
           AND ($6::varchar IS NULL OR p.escuela_id = $6)
@@ -56,7 +57,8 @@ export class CumplimientoLecturaPgAdapter implements CumplimientoLecturaPort {
          JOIN practicas p ON p.id = o.practica_id
          LEFT JOIN cat_escuela ce ON ce.codigo = p.escuela_id
         WHERE p.estado <> ALL($1::varchar[])
-          AND ($2::boolean OR p.escuela_id = ANY($3::varchar[]) OR ($4::uuid IS NOT NULL AND p.tutor_id = $4::uuid))
+          AND ($2::boolean OR p.escuela_id = ANY($3::varchar[]) OR ($4::uuid IS NOT NULL AND p.tutor_id = $4::uuid)
+               OR ${sqlCapacitacionPropia('p', '$4')})
           AND ${sqlSinCapacitacionAjena('p', '$4')}`,
       [EXCLUIDAS, alcance.todas, [...alcance.escuelas], alcance.tutorId],
     );

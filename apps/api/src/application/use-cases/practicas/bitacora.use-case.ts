@@ -370,7 +370,9 @@ export class BitacoraUseCase {
       case Rol.ESTUDIANTE:
         return 'estudiante';
       case Rol.TUTOR:
-        if (practica.tutorId !== actor.id && !actor.escuelas.includes(practica.escuelaId)) {
+        // Capacitación (DT §12.3): el dueño del grupo es docente de sus escenarios aunque no tenga escuela asignada.
+        if (practica.tutorId !== actor.id && !actor.escuelas.includes(practica.escuelaId)
+          && practica.instantanea().capacitacion?.responsableId !== actor.id) {
           throw new ForbiddenException('Solo el docente facilitador asignado escribe en esta bitácora');
         }
         return 'docente';

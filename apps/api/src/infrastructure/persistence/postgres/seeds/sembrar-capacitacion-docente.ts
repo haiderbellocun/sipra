@@ -12,7 +12,7 @@ import { ValidacionEpsMapper } from '../../../adapters/persistence/postgres/vali
 import { ValidacionActaMapper } from '../../../adapters/persistence/postgres/validacion-acta.adapter';
 import type { AlmacenamientoPort } from '../../../../domain/ports/out/servicios-externos.port';
 import { opcionesDataSource } from '../opciones-datasource';
-import { DefinicionEscenario, ESCENARIOS, PREFIJO_ESCENARIOS, TIPO_ID } from './escenarios-practicas.datos';
+import { DefinicionEscenario, ESCENARIOS, PREFIJO_ESCENARIOS, PROGRAMAS_ESCENARIOS, TIPO_ID } from './escenarios-practicas.datos';
 import { construirEscenario, PlanEscenario } from './escenarios-practicas.construccion';
 import { generarDocumentoEscenario, rutaDocumentoEscenario } from './escenarios-practicas.documentos';
 import { tieneMarcaSintetica } from './documentos-sinteticos';
@@ -45,8 +45,9 @@ import { AccionAuditada } from '../../../../domain/entities/auditoria.entity';
  * Cloud SQL, `--almacen` igual al destino real (el bucket `GCS_BUCKET` existente con `STORAGE_DRIVER=gcs`, o `local`),
  * ningún usuario ajeno con los correos o documentos del grupo.
  *
- * - Docentes: rol tutor, activos, con escritura, NO sintéticos y con alguna escuela que tenga programa en el catálogo de
- *   matrícula. Los demás se REPORTAN (nunca se inventa una asignación ni se amplía un permiso).
+ * - Docentes: rol tutor, activos, con escritura y NO sintéticos. Con escuelas, los escenarios usan sus programas; sin
+ *   escuela, los del catálogo de matrícula (la cuenta no cambia: el acceso es por pertenencia al grupo). Los demás se
+ *   REPORTAN (nunca se inventa una asignación ni se amplía un permiso).
  * - Idempotente: IDs fijos por grupo y generación; un escenario cuya práctica existe no se toca.
  * - Restablecer: generación NUEVA (IDs, documentos y archivos nuevos) y la anterior se RETIRA por el dominio (práctica a
  *   un estado final, pendientes devueltos, estudiante inactivo). Nada se borra. Exige el código de confirmación del grupo.
@@ -244,7 +245,7 @@ export async function planificar(m: EntityManager, docente?: string, migrada = t
     totalEst += planes.length;
     totalDocs += docs;
     console.log(`${(g ? etiquetaGrupo(numero) : `${etiquetaGrupo(numero)}*`).padEnd(7)} ${String(generacion).padStart(3)}  ${e.docente.id}  `
-      + `${e.docente.escuelas.join(',').padEnd(18)}  ${e.programas.join('/').padEnd(15)}  ${String(planes.length).padStart(6)}  ${String(docs).padStart(4)}  `
+      + `${(e.docente.escuelas.length ? e.docente.escuelas.join(',') : '(sin escuela)').padEnd(18)}  ${e.programas.join('/').padEnd(15)}  ${String(planes.length).padStart(6)}  ${String(docs).padStart(4)}  `
       + `${g ? codigoRestablecer(numero, generacion) : '(se crea primero)'}${problemas.length ? `  ⚠ ${problemas.length} problema(s)` : ''}`);
     if (e.escuelasSinPrograma.length) console.log(`        aviso: ${e.escuelasSinPrograma.join(', ')} sin programa en el catálogo de matrícula; no se usa.`);
   }
@@ -393,8 +394,10 @@ export async function verificar(m: EntityManager, docente?: string): Promise<num
     const ajenas = practicas.filter((p) => p.tutorId !== null && p.tutorId !== g.docenteId).length;
     comprobar(`${et}: docente del grupo en 19 prácticas y E02 sin docente`, ajenas === 0 && sinDocente.length === 1
       && sinDocente[0] === idCapacitacion(g.numero, g.generacion, 'practica', 2));
-    const fuera = docenteDef ? practicas.filter((p) => !docenteDef.docente.escuelas.includes(p.escuelaId)).length : -1;
-    comprobar(`${et}: todas las prácticas en escuelas del alcance del docente`, fuera === 0, fuera < 0 ? 'el docente ya no es elegible' : `${fuera} fuera`);
+    // Escuelas válidas para el grupo: las del docente o, si no tiene, las del catálogo de matrícula.
+    const escuelasGrupo: string[] = docenteDef ? docenteDef.programas.map((k) => PROGRAMAS_ESCENARIOS[k].escuelaId) : [];
+    const fuera = docenteDef ? practicas.filter((p) => !escuelasGrupo.includes(p.escuelaId)).length : -1;
+    comprobar(`${et}: todas las prácticas en escuelas del alcance del grupo`, fuera === 0, fuera < 0 ? 'el docente ya no es elegible' : `${fuera} fuera`);
     const docsEsperados = new Set(practicas.map((p) => documentoCapacitacion(g.numero, g.generacion, Number(p.id.slice(-10, -8)))));
     comprobar(`${et}: documentos de identidad del rango sintético del grupo`, usuarios.every((u) => u.documento && docsEsperados.has(u.documento)));
 
